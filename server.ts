@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
+import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import {
@@ -13,17 +14,16 @@ import {
   validateWorkoutDraft,
 } from './src/domain/types.ts';
 import {
-  deleteUserSession,
-  deleteUserWorkout,
-  getUserWorkout,
-  importUserBackupData,
-  listUserSessions,
-  listUserWorkouts,
-  saveUserSession,
-  saveUserWorkout,
+  deleteSession,
+  deleteWorkout,
+  getWorkout,
+  importBackupData,
+  listSessions,
+  listWorkouts,
+  saveSession,
+  saveWorkout,
 } from './src/db/queries.ts';
-import { AuthRequest, requireAuth } from './src/middleware/auth.ts';
-import { extractRoutineFromDescription } from './src/lib/video-import.ts';
+import { parseOrGenerateRoutine } from './src/domain/routine-parser.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -75,24 +75,20 @@ function parseWorkoutBody(body: unknown, forcedId?: string): Workout {
 
 async function startServer() {
   const app = express();
+  const httpServer = http.createServer(app);
 
   app.disable('x-powered-by');
   app.use(express.json({ limit: '1mb' }));
 
-  // Lightweight liveness check (no database probe)
+  // Lightweight liveness check
   app.get('/api/v1/health', (_req, res) => {
     res.json({ ok: true });
   });
 
-  // Authenticated profile endpoint
-  app.get('/api/v1/me', requireAuth, (req: AuthRequest, res) => {
-    res.json({ user: req.user });
-  });
-
   // Workouts CRUD
-  app.get('/api/v1/workouts', requireAuth, async (req: AuthRequest, res) => {
+  app.get('/api/v1/workouts', async (_req, res) => {
     try {
-      const items = await listUserWorkouts(req.user!.uid);
+      const items = await listWorkouts();
       res.json({ workouts: items });
     } catch (error) {
       res.status(500).json({
@@ -101,14 +97,14 @@ async function startServer() {
     }
   });
 
-  app.get('/api/v1/workouts/:id', requireAuth, async (req: AuthRequest, res) => {
+  app.get('/api/v1/workouts/:id', async (req, res) => {
     const id = validateIdParam(req.params.id);
     if (!id) {
       res.status(400).json({ error: 'Invalid workout ID.' });
       return;
     }
     try {
-      const item = await getUserWorkout(req.user!.uid, id);
+      const item = await getWorkout(id);
       if (!item) {
         res.status(404).json({ error: 'Workout routine not found.' });
         return;
@@ -121,7 +117,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/v1/workouts', requireAuth, async (req: AuthRequest, res) => {
+  app.post('/api/v1/workouts', async (req, res) => {
     let workout: Workout;
     try {
       workout = parseWorkoutBody(req.body);
@@ -131,20 +127,16 @@ async function startServer() {
     }
 
     try {
-      const saved = await saveUserWorkout(req.user!.uid, workout);
+      const saved = await saveWorkout(workout);
       res.status(201).json({ workout: saved });
     } catch (error) {
-      if (error instanceof Error && error.message === 'FORBIDDEN_RESOURCE') {
-        res.status(403).json({ error: 'You do not have permission to modify that workout.' });
-        return;
-      }
       res.status(500).json({
         error: error instanceof Error ? error.message : 'Failed to save workout.',
       });
     }
   });
 
-  app.put('/api/v1/workouts/:id', requireAuth, async (req: AuthRequest, res) => {
+  app.put('/api/v1/workouts/:id', async (req, res) => {
     const id = validateIdParam(req.params.id);
     if (!id) {
       res.status(400).json({ error: 'Invalid workout ID.' });
@@ -160,20 +152,16 @@ async function startServer() {
     }
 
     try {
-      const saved = await saveUserWorkout(req.user!.uid, workout);
+      const saved = await saveWorkout(workout);
       res.json({ workout: saved });
     } catch (error) {
-      if (error instanceof Error && error.message === 'FORBIDDEN_RESOURCE') {
-        res.status(403).json({ error: 'You do not have permission to modify that workout.' });
-        return;
-      }
       res.status(500).json({
         error: error instanceof Error ? error.message : 'Failed to update workout.',
       });
     }
   });
 
-  app.delete('/api/v1/workouts/:id', requireAuth, async (req: AuthRequest, res) => {
+  app.delete('/api/v1/workouts/:id', async (req, res) => {
     const id = validateIdParam(req.params.id);
     if (!id) {
       res.status(400).json({ error: 'Invalid workout ID.' });
@@ -181,7 +169,7 @@ async function startServer() {
     }
 
     try {
-      const deleted = await deleteUserWorkout(req.user!.uid, id);
+      const deleted = await deleteWorkout(id);
       if (!deleted) {
         res.status(404).json({ error: 'Workout routine not found.' });
         return;
@@ -195,9 +183,9 @@ async function startServer() {
   });
 
   // Sessions CRUD
-  app.get('/api/v1/sessions', requireAuth, async (req: AuthRequest, res) => {
+  app.get('/api/v1/sessions', async (_req, res) => {
     try {
-      const items = await listUserSessions(req.user!.uid);
+      const items = await listSessions();
       res.json({ sessions: items });
     } catch (error) {
       res.status(500).json({
@@ -206,7 +194,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/v1/sessions', requireAuth, async (req: AuthRequest, res) => {
+  app.post('/api/v1/sessions', async (req, res) => {
     if (!req.body || typeof req.body !== 'object') {
       res.status(400).json({ error: 'Invalid session payload.' });
       return;
@@ -238,7 +226,7 @@ async function startServer() {
     };
 
     try {
-      const saved = await saveUserSession(req.user!.uid, session);
+      const saved = await saveSession(session);
       res.status(201).json({ session: saved });
     } catch (error) {
       res.status(500).json({
@@ -247,7 +235,7 @@ async function startServer() {
     }
   });
 
-  app.delete('/api/v1/sessions/:id', requireAuth, async (req: AuthRequest, res) => {
+  app.delete('/api/v1/sessions/:id', async (req, res) => {
     const id = validateIdParam(req.params.id);
     if (!id) {
       res.status(400).json({ error: 'Invalid session ID.' });
@@ -255,7 +243,7 @@ async function startServer() {
     }
 
     try {
-      const deleted = await deleteUserSession(req.user!.uid, id);
+      const deleted = await deleteSession(id);
       if (!deleted) {
         res.status(404).json({ error: 'Session entry not found.' });
         return;
@@ -268,13 +256,10 @@ async function startServer() {
     }
   });
 
-  // Profile JSON Backup Export & Import
-  app.get('/api/v1/backup', requireAuth, async (req: AuthRequest, res) => {
+  // JSON Backup Export & Import
+  app.get('/api/v1/backup', async (_req, res) => {
     try {
-      const [workouts, sessions] = await Promise.all([
-        listUserWorkouts(req.user!.uid),
-        listUserSessions(req.user!.uid),
-      ]);
+      const [workouts, sessions] = await Promise.all([listWorkouts(), listSessions()]);
       res.json({
         schemaVersion: 1,
         exportedAt: new Date().toISOString(),
@@ -283,22 +268,17 @@ async function startServer() {
       });
     } catch (error) {
       res.status(500).json({
-        error: error instanceof Error ? error.message : 'Failed to export profile backup.',
+        error: error instanceof Error ? error.message : 'Failed to export backup.',
       });
     }
   });
 
-  app.post('/api/v1/backup', requireAuth, async (req: AuthRequest, res) => {
+  app.post('/api/v1/backup', async (req, res) => {
     try {
       const body = req.body as { payload?: unknown; mode?: unknown };
       const mode = body?.mode === 'replace' ? 'replace' : 'merge';
       const payload = sanitizeBackupPayload(body?.payload);
-      const counts = await importUserBackupData(
-        req.user!.uid,
-        payload.workouts,
-        payload.sessions,
-        mode
-      );
+      const counts = await importBackupData(payload.workouts, payload.sessions, mode);
       res.json(counts);
     } catch (error) {
       res.status(400).json({
@@ -307,40 +287,46 @@ async function startServer() {
     }
   });
 
-  // Text Description -> Structured Routine Generator
-  app.post('/api/v1/import/routine', requireAuth, async (req: AuthRequest, res) => {
+  // Local Zero-API-Key Text Parser & Goal Routine Generator
+  app.post('/api/v1/import/routine', (req, res) => {
     if (!req.body || typeof req.body !== 'object') {
       res.status(400).json({ error: 'Invalid import request.' });
       return;
     }
-    const { descriptionText } = req.body as Record<string, unknown>;
+    const { descriptionText, variationSeed } = req.body as Record<string, unknown>;
     if (typeof descriptionText !== 'string' || !descriptionText.trim()) {
       res.status(400).json({ error: 'Paste or type a workout description first.' });
       return;
     }
 
-    try {
-      const result = await extractRoutineFromDescription(descriptionText);
-      res.json(result);
-    } catch (error) {
-      console.error('Routine text import failed:', error);
-      const message =
-        error instanceof Error ? error.message : 'Could not build a routine from that text.';
-      const status =
-        message.includes('API key') || message.includes('GEMINI_API_KEY')
-          ? 503
-          : message.includes('Could not identify workout')
-            ? 422
-            : 400;
-      res.status(status).json({ error: message });
+    const seed =
+      typeof variationSeed === 'number' && Number.isFinite(variationSeed)
+        ? Math.trunc(variationSeed)
+        : 0;
+
+    const result = parseOrGenerateRoutine(descriptionText, seed);
+    if (result.exercises.length === 0) {
+      res.status(422).json({
+        error:
+          result.hints[0]?.reason ??
+          'Could not parse exercises from that text. Try "Squats 4x10 60s rest" or "20 min dumbbell upper body".',
+        hints: result.hints,
+      });
+      return;
     }
+
+    res.json(result);
   });
 
   // Frontend Vite middleware (dev) or static bundle (prod)
   if (!IS_PRODUCTION) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        allowedHosts: true,
+        ws: { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -358,7 +344,7 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`IronDeck server listening on http://0.0.0.0:${PORT}`);
   });
 }

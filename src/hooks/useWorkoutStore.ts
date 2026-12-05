@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BackupPayload,
   Workout,
@@ -6,8 +6,8 @@ import {
   buildStarterWorkouts,
   createId,
 } from '../domain/types';
-import { useAuth } from '../context/AuthContext';
 import {
+  ApiUnavailableError,
   fetchBackup,
   fetchSessions,
   fetchWorkouts,
@@ -17,6 +17,7 @@ import {
   removeWorkout,
   uploadBackup,
 } from '../lib/api';
+import { browserLocalStore } from '../storage/localStore';
 
 export interface WorkoutStoreState {
   workouts: Workout[];
@@ -36,35 +37,46 @@ export interface WorkoutStoreState {
     rawText: string,
     mode?: 'merge' | 'replace'
   ) => Promise<{ workouts: number; sessions: number }>;
+  refresh: () => Promise<void>;
   clearError: () => void;
 }
 
 export function useWorkoutStore(): WorkoutStoreState {
-  const { user, getIdToken } = useAuth();
   const [workouts, setWorkouts] = useState<Workout[]>([]);
   const [sessions, setSessions] = useState<WorkoutSession[]>([]);
-  const [loading, setLoading] = useState<boolean>(false);
+  const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  const useBrowserFallbackRef = useRef<boolean>(false);
+
+  const hydrateFromBrowser = useCallback(() => {
+    setWorkouts(browserLocalStore.listWorkouts());
+    setSessions(browserLocalStore.listSessions());
+  }, []);
 
   const hydrate = useCallback(async () => {
-    const token = await getIdToken();
-    const [loadedWorkouts, loadedSessions] = await Promise.all([
-      fetchWorkouts(token),
-      fetchSessions(token),
-    ]);
-    setWorkouts(loadedWorkouts);
-    setSessions(loadedSessions);
-  }, [getIdToken]);
-
-  useEffect(() => {
-    if (!user) {
-      setWorkouts([]);
-      setSessions([]);
-      setLoading(false);
-      setError(null);
+    if (useBrowserFallbackRef.current) {
+      hydrateFromBrowser();
       return;
     }
 
+    try {
+      const [loadedWorkouts, loadedSessions] = await Promise.all([
+        fetchWorkouts(),
+        fetchSessions(),
+      ]);
+      setWorkouts(loadedWorkouts);
+      setSessions(loadedSessions);
+    } catch (err) {
+      if (err instanceof ApiUnavailableError) {
+        useBrowserFallbackRef.current = true;
+        hydrateFromBrowser();
+        return;
+      }
+      throw err;
+    }
+  }, [hydrateFromBrowser]);
+
+  useEffect(() => {
     let active = true;
     setLoading(true);
     setError(null);
@@ -72,7 +84,7 @@ export function useWorkoutStore(): WorkoutStoreState {
     hydrate()
       .catch((err) => {
         if (!active) return;
-        setError(err instanceof Error ? err.message : 'Unable to load your profile data.');
+        setError(err instanceof Error ? err.message : 'Unable to load your workouts.');
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -81,24 +93,34 @@ export function useWorkoutStore(): WorkoutStoreState {
     return () => {
       active = false;
     };
-  }, [user, hydrate]);
+  }, [hydrate]);
 
   const saveWorkout = useCallback(
     async (workout: Workout): Promise<Workout> => {
       try {
         setError(null);
-        const token = await getIdToken();
+        if (useBrowserFallbackRef.current) {
+          const saved = browserLocalStore.saveWorkout(workout);
+          hydrateFromBrowser();
+          return saved;
+        }
         const exists = workouts.some((w) => w.id === workout.id);
-        const saved = await persistWorkout(token, workout, exists);
+        const saved = await persistWorkout(workout, exists);
         await hydrate();
         return saved;
       } catch (err) {
+        if (err instanceof ApiUnavailableError) {
+          useBrowserFallbackRef.current = true;
+          const saved = browserLocalStore.saveWorkout(workout);
+          hydrateFromBrowser();
+          return saved;
+        }
         const message = err instanceof Error ? err.message : 'Could not save routine.';
         setError(message);
         throw new Error(message);
       }
     },
-    [getIdToken, workouts, hydrate]
+    [workouts, hydrate, hydrateFromBrowser]
   );
 
   const duplicateWorkout = useCallback(
@@ -114,94 +136,160 @@ export function useWorkoutStore(): WorkoutStoreState {
       };
       try {
         setError(null);
-        const token = await getIdToken();
-        const saved = await persistWorkout(token, copy, false);
+        if (useBrowserFallbackRef.current) {
+          const saved = browserLocalStore.saveWorkout(copy);
+          hydrateFromBrowser();
+          return saved;
+        }
+        const saved = await persistWorkout(copy, false);
         await hydrate();
         return saved;
       } catch (err) {
+        if (err instanceof ApiUnavailableError) {
+          useBrowserFallbackRef.current = true;
+          const saved = browserLocalStore.saveWorkout(copy);
+          hydrateFromBrowser();
+          return saved;
+        }
         const message = err instanceof Error ? err.message : 'Could not duplicate routine.';
         setError(message);
         throw new Error(message);
       }
     },
-    [getIdToken, hydrate]
+    [hydrate, hydrateFromBrowser]
   );
 
   const deleteWorkout = useCallback(
     async (id: string): Promise<void> => {
       try {
         setError(null);
-        const token = await getIdToken();
-        await removeWorkout(token, id);
+        if (useBrowserFallbackRef.current) {
+          browserLocalStore.deleteWorkout(id);
+          hydrateFromBrowser();
+          return;
+        }
+        await removeWorkout(id);
         await hydrate();
       } catch (err) {
+        if (err instanceof ApiUnavailableError) {
+          useBrowserFallbackRef.current = true;
+          browserLocalStore.deleteWorkout(id);
+          hydrateFromBrowser();
+          return;
+        }
         const message = err instanceof Error ? err.message : 'Could not delete routine.';
         setError(message);
         throw new Error(message);
       }
     },
-    [getIdToken, hydrate]
+    [hydrate, hydrateFromBrowser]
   );
 
   const seedStarterWorkouts = useCallback(async (): Promise<void> => {
     try {
       setError(null);
-      const token = await getIdToken();
       const starters = buildStarterWorkouts();
+      if (useBrowserFallbackRef.current) {
+        for (const starter of starters) {
+          browserLocalStore.saveWorkout(starter);
+        }
+        hydrateFromBrowser();
+        return;
+      }
       for (const starter of starters) {
-        await persistWorkout(token, starter, false);
+        await persistWorkout(starter, false);
       }
       await hydrate();
     } catch (err) {
+      if (err instanceof ApiUnavailableError) {
+        useBrowserFallbackRef.current = true;
+        const starters = buildStarterWorkouts();
+        for (const starter of starters) {
+          browserLocalStore.saveWorkout(starter);
+        }
+        hydrateFromBrowser();
+        return;
+      }
       const message = err instanceof Error ? err.message : 'Could not load starter routines.';
       setError(message);
       throw new Error(message);
     }
-  }, [getIdToken, hydrate]);
+  }, [hydrate, hydrateFromBrowser]);
 
   const logSession = useCallback(
     async (
       input: Omit<WorkoutSession, 'id' | 'completedAt'> & { completedAt?: string }
     ): Promise<WorkoutSession> => {
+      const payload = {
+        ...input,
+        id: createId(),
+        completedAt: input.completedAt ?? new Date().toISOString(),
+      };
       try {
         setError(null);
-        const token = await getIdToken();
-        const saved = await persistSession(token, {
-          ...input,
-          id: createId(),
-          completedAt: input.completedAt ?? new Date().toISOString(),
-        });
+        if (useBrowserFallbackRef.current) {
+          const saved = browserLocalStore.saveSession(payload);
+          hydrateFromBrowser();
+          return saved;
+        }
+        const saved = await persistSession(payload);
         await hydrate();
         return saved;
       } catch (err) {
+        if (err instanceof ApiUnavailableError) {
+          useBrowserFallbackRef.current = true;
+          const saved = browserLocalStore.saveSession(payload);
+          hydrateFromBrowser();
+          return saved;
+        }
         const message = err instanceof Error ? err.message : 'Could not save session log.';
         setError(message);
         throw new Error(message);
       }
     },
-    [getIdToken, hydrate]
+    [hydrate, hydrateFromBrowser]
   );
 
   const deleteSession = useCallback(
     async (id: string): Promise<void> => {
       try {
         setError(null);
-        const token = await getIdToken();
-        await removeSession(token, id);
+        if (useBrowserFallbackRef.current) {
+          browserLocalStore.deleteSession(id);
+          hydrateFromBrowser();
+          return;
+        }
+        await removeSession(id);
         await hydrate();
       } catch (err) {
+        if (err instanceof ApiUnavailableError) {
+          useBrowserFallbackRef.current = true;
+          browserLocalStore.deleteSession(id);
+          hydrateFromBrowser();
+          return;
+        }
         const message = err instanceof Error ? err.message : 'Could not delete session entry.';
         setError(message);
         throw new Error(message);
       }
     },
-    [getIdToken, hydrate]
+    [hydrate, hydrateFromBrowser]
   );
 
   const exportBackup = useCallback(async (): Promise<BackupPayload> => {
-    const token = await getIdToken();
-    return fetchBackup(token);
-  }, [getIdToken]);
+    if (useBrowserFallbackRef.current) {
+      return browserLocalStore.exportBackup();
+    }
+    try {
+      return await fetchBackup();
+    } catch (err) {
+      if (err instanceof ApiUnavailableError) {
+        useBrowserFallbackRef.current = true;
+        return browserLocalStore.exportBackup();
+      }
+      throw err;
+    }
+  }, []);
 
   const importBackupJson = useCallback(
     async (
@@ -214,13 +302,42 @@ export function useWorkoutStore(): WorkoutStoreState {
       } catch {
         throw new Error('Selected file is not valid JSON.');
       }
-      const token = await getIdToken();
-      const result = await uploadBackup(token, parsed, mode);
-      await hydrate();
-      return result;
+
+      if (useBrowserFallbackRef.current) {
+        const result = browserLocalStore.importBackup(parsed, mode);
+        hydrateFromBrowser();
+        return result;
+      }
+
+      try {
+        const result = await uploadBackup(parsed, mode);
+        await hydrate();
+        return result;
+      } catch (err) {
+        if (err instanceof ApiUnavailableError) {
+          useBrowserFallbackRef.current = true;
+          const result = browserLocalStore.importBackup(parsed, mode);
+          hydrateFromBrowser();
+          return result;
+        }
+        throw err;
+      }
     },
-    [getIdToken, hydrate]
+    [hydrate, hydrateFromBrowser]
   );
+
+  const refresh = useCallback(async (): Promise<void> => {
+    setLoading(true);
+    setError(null);
+    useBrowserFallbackRef.current = false;
+    try {
+      await hydrate();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load your workouts.');
+    } finally {
+      setLoading(false);
+    }
+  }, [hydrate]);
 
   const clearError = useCallback(() => setError(null), []);
 
@@ -237,6 +354,7 @@ export function useWorkoutStore(): WorkoutStoreState {
     deleteSession,
     exportBackup,
     importBackupJson,
+    refresh,
     clearError,
   };
 }

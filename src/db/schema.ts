@@ -1,19 +1,8 @@
 import { relations } from 'drizzle-orm';
-import { integer, pgTable, serial, text, timestamp } from 'drizzle-orm/pg-core';
-
-export const users = pgTable('users', {
-  id: serial('id').primaryKey(),
-  uid: text('uid').notNull().unique(),
-  email: text('email').notNull(),
-  displayName: text('display_name').notNull().default(''),
-  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-});
+import { integer, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
 
 export const workouts = pgTable('workouts', {
   id: text('id').primaryKey(),
-  userUid: text('user_uid')
-    .references(() => users.uid, { onDelete: 'cascade' })
-    .notNull(),
   title: text('title').notNull(),
   description: text('description').notNull().default(''),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
@@ -37,9 +26,6 @@ export const exercises = pgTable('exercises', {
 
 export const workoutSessions = pgTable('workout_sessions', {
   id: text('id').primaryKey(),
-  userUid: text('user_uid')
-    .references(() => users.uid, { onDelete: 'cascade' })
-    .notNull(),
   workoutId: text('workout_id').references(() => workouts.id, { onDelete: 'set null' }),
   workoutTitle: text('workout_title').notNull(),
   durationSeconds: integer('duration_seconds').notNull().default(0),
@@ -49,16 +35,7 @@ export const workoutSessions = pgTable('workout_sessions', {
   completedAt: timestamp('completed_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
-export const usersRelations = relations(users, ({ many }) => ({
-  workouts: many(workouts),
-  sessions: many(workoutSessions),
-}));
-
-export const workoutsRelations = relations(workouts, ({ one, many }) => ({
-  owner: one(users, {
-    fields: [workouts.userUid],
-    references: [users.uid],
-  }),
+export const workoutsRelations = relations(workouts, ({ many }) => ({
   exercises: many(exercises),
   sessions: many(workoutSessions),
 }));
@@ -71,10 +48,6 @@ export const exercisesRelations = relations(exercises, ({ one }) => ({
 }));
 
 export const workoutSessionsRelations = relations(workoutSessions, ({ one }) => ({
-  owner: one(users, {
-    fields: [workoutSessions.userUid],
-    references: [users.uid],
-  }),
   workout: one(workouts, {
     fields: [workoutSessions.workoutId],
     references: [workouts.id],

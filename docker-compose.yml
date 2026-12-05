@@ -27,13 +27,14 @@ services:
     environment:
       NODE_ENV: production
       PORT: 3000
+      STORAGE_MODE: postgres
       SQL_HOST: postgres
+      SQL_PORT: 5432
       SQL_DB_NAME: ${SQL_DB_NAME:-irondeck}
       SQL_USER: ${SQL_USER:-irondeck_admin}
       SQL_PASSWORD: ${SQL_PASSWORD:?Set SQL_PASSWORD in .env}
       SQL_ADMIN_USER: ${SQL_ADMIN_USER:-irondeck_admin}
       SQL_ADMIN_PASSWORD: ${SQL_ADMIN_PASSWORD:?Set SQL_ADMIN_PASSWORD in .env}
-      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
 
 volumes:
   irondeck_pgdata:

@@ -86,7 +86,7 @@ export function RoutinesView({
             Workout Routines
           </h1>
           <p className="text-sm text-ash sm:text-base">
-            Build routines with timed intervals or rep-based sets, synced to your profile across mobile and desktop.
+            Build routines with timed intervals or rep-based sets for mobile and desktop training.
           </p>
         </div>
 
@@ -163,7 +163,7 @@ export function RoutinesView({
         <div className="deck-panel rounded-sm p-8 sm:p-12">
           <div className="max-w-xl space-y-4">
             <h2 className="font-display text-3xl font-bold text-chalk">
-              No routines in your profile yet
+              No routines saved yet
             </h2>
             <p className="text-sm leading-relaxed text-ash sm:text-base">
               Create your first custom workout from scratch, generate one from a pasted description in the Import tab, or load two starter routines to try the live runner right away.

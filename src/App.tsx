@@ -1,9 +1,7 @@
 import { useEffect, useState } from 'react';
-import { ClipboardList, Dumbbell, FileText, LogOut, Plus, X } from 'lucide-react';
+import { ClipboardList, Dumbbell, FileText, Plus, X } from 'lucide-react';
 import { Workout } from './domain/types';
-import { useAuth } from './context/AuthContext';
 import { useWorkoutStore } from './hooks/useWorkoutStore';
-import { LoginPage } from './components/LoginPage';
 import { RoutinesView } from './components/RoutinesView';
 import { RoutineBuilder } from './components/RoutineBuilder';
 import { LiveRunner } from './components/LiveRunner';
@@ -13,7 +11,6 @@ import { ImportVideoView } from './components/ImportVideoView';
 type AppView = 'routines' | 'import' | 'builder' | 'runner' | 'history';
 
 export default function App() {
-  const { user, loading: authLoading, signOut } = useAuth();
   const store = useWorkoutStore();
   const [view, setView] = useState<AppView>('routines');
   const [editingWorkout, setEditingWorkout] = useState<Workout | null>(null);
@@ -26,32 +23,6 @@ export default function App() {
     const id = window.setTimeout(() => setToast(null), 3500);
     return () => window.clearTimeout(id);
   }, [toast]);
-
-  // Reset transient views when signing out
-  useEffect(() => {
-    if (!user) {
-      setView('routines');
-      setEditingWorkout(null);
-      setBuilderIsDraft(false);
-      setActiveWorkout(null);
-      setToast(null);
-    }
-  }, [user]);
-
-  if (authLoading) {
-    return (
-      <div className="min-h-dvh flex items-center justify-center bg-canvas text-chalk px-4">
-        <div className="space-y-2 text-center">
-          <div className="font-display text-3xl font-bold tracking-wide text-chalk">IronDeck</div>
-          <p className="font-mono text-xs text-ash">Loading profile...</p>
-        </div>
-      </div>
-    );
-  }
-
-  if (!user) {
-    return <LoginPage />;
-  }
 
   const openNewBuilder = () => {
     setEditingWorkout(null);
@@ -82,7 +53,7 @@ export default function App() {
     setEditingWorkout(null);
     setBuilderIsDraft(false);
     setView('routines');
-    setToast(isEdit ? `Updated "${workout.title}".` : `Saved "${workout.title}" to your profile.`);
+    setToast(isEdit ? `Updated "${workout.title}".` : `Saved "${workout.title}".`);
   };
 
   const handleSaveImportedWorkout = async (workout: Workout) => {
@@ -103,7 +74,7 @@ export default function App() {
 
   const handleSeedStarters = async () => {
     await store.seedStarterWorkouts();
-    setToast('Starter routines added to your profile.');
+    setToast('Starter routines added.');
   };
 
   const handleCompleteSession = async (summary: {
@@ -205,17 +176,27 @@ export default function App() {
         {store.error && (
           <div
             role="alert"
-            className="mb-6 flex items-center justify-between gap-4 rounded-sm border border-rust bg-rust/10 px-4 py-3 text-sm text-chalk"
+            className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-sm border border-rust bg-rust/10 px-4 py-3 text-sm text-chalk"
           >
-            <span>{store.error}</span>
-            <button
-              type="button"
-              onClick={store.clearError}
-              aria-label="Dismiss error"
-              className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center text-ash hover:text-chalk cursor-pointer"
-            >
-              <X className="h-4 w-4" aria-hidden="true" />
-            </button>
+            <span className="flex-1 min-w-[200px]">{store.error}</span>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => void store.refresh()}
+                disabled={store.loading}
+                className="inline-flex min-h-[36px] items-center justify-center rounded-sm border border-iron bg-steel px-3 text-xs font-semibold text-chalk transition-colors hover:border-amber-crt hover:text-amber-crt disabled:opacity-50 cursor-pointer"
+              >
+                {store.loading ? 'Retrying...' : 'Retry'}
+              </button>
+              <button
+                type="button"
+                onClick={store.clearError}
+                aria-label="Dismiss error"
+                className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center text-ash hover:text-chalk cursor-pointer"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
           </div>
         )}
 
@@ -293,28 +274,6 @@ export default function App() {
           />
         )}
       </main>
-
-      {/* Quiet Profile Footer Bar (keeps top bar strictly 3-zone while providing Sign Out) */}
-      {!isRunningWorkout && (
-        <footer className="border-t border-iron/70 pb-20 md:pb-0">
-          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-4 text-xs text-ash sm:px-6 lg:px-8">
-            <span className="truncate">
-              Signed in as{' '}
-              <span className="font-mono text-chalk/90">
-                {user.email || user.displayName || 'Profile'}
-              </span>
-            </span>
-            <button
-              type="button"
-              onClick={signOut}
-              className="inline-flex min-h-[36px] items-center gap-1.5 font-semibold text-ash transition-colors hover:text-chalk whitespace-nowrap cursor-pointer"
-            >
-              <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-              Sign Out
-            </button>
-          </div>
-        </footer>
-      )}
 
       {/* Mobile Bottom Navigation Bar (4 tabs, hidden during live workout, <= 15% sticky height) */}
       {!isRunningWorkout && (

@@ -108,7 +108,7 @@ export function HistoryView({
             Session Log
           </h1>
           <p className="text-sm text-ash sm:text-base">
-            Lightweight record of your completed workouts synced to your profile.
+            Lightweight record of your completed workouts and training notes.
           </p>
         </div>
 
@@ -271,10 +271,10 @@ export function HistoryView({
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="space-y-1 max-w-xl">
             <h2 className="font-display text-2xl font-bold text-chalk">
-              Profile Backup & Export
+              Data Backup & Export
             </h2>
             <p className="text-sm text-ash">
-              Download a portable JSON backup of all your saved routines and session logs, or import an existing IronDeck JSON file into your account.
+              Download a portable JSON backup of all your saved routines and session logs, or import an existing IronDeck JSON file.
             </p>
           </div>
 

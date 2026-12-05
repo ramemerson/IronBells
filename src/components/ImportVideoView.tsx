@@ -1,13 +1,12 @@
-import { FormEvent, useState } from 'react';
-import { ArrowRight, Loader2, Save } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { AlertCircle, Save, Shuffle, SlidersHorizontal } from 'lucide-react';
 import {
   Workout,
   createId,
   estimateWorkoutSeconds,
   formatDurationShort,
 } from '../domain/types';
-import { useAuth } from '../context/AuthContext';
-import { RoutineImportResponse, importRoutineFromText } from '../lib/api';
+import { parseOrGenerateRoutine } from '../domain/routine-parser';
 
 interface ImportVideoViewProps {
   onOpenInBuilder: (draftWorkout: Workout) => void;
@@ -16,65 +15,59 @@ interface ImportVideoViewProps {
 
 const SAMPLE_STRENGTH_TEXT = `Upper Body Push/Pull
 - Dumbbell bench press: 4 sets of 10 reps, 90s rest (control the descent)
-- One-arm dumbbell row: 4 sets of 12 reps, 60s rest
-- Overhead shoulder press: 3 sets of 10 reps, 75s rest
+- One-arm dumbbell row: four sets of twelve reps, 60s rest
+- Overhead shoulder press: 3x10, 75s rest
 - Forearm plank finisher: 3 rounds of 45 seconds work, 30s rest`;
 
-const SAMPLE_HIIT_TEXT = `15-minute bodyweight conditioning circuit:
-3 rounds of jump squats 40s on / 20s rest, push-ups 35s on / 25s rest, mountain climbers 40s on / 20s rest, hollow body hold 30s on / 20s rest.`;
+const SAMPLE_HIIT_TEXT = `15-Minute Bodyweight Conditioning Circuit
+3 rounds of jump squats 40s on / 20s rest, push-ups 35s on / 25s rest, mountain climbers 40s on / 20s rest, hollow body hold 30s on / 20s rest`;
+
+const SAMPLE_GOAL_TEXT = `20 min dumbbell upper body strength`;
 
 export function ImportVideoView({ onOpenInBuilder, onSaveDirectly }: ImportVideoViewProps) {
-  const { getIdToken } = useAuth();
   const [descriptionText, setDescriptionText] = useState('');
-  const [extracting, setExtracting] = useState(false);
+  const [variationSeed, setVariationSeed] = useState(0);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<RoutineImportResponse | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
-  const handleGenerate = async (e: FormEvent) => {
-    e.preventDefault();
-    setError(null);
+  // Instant synchronous parsing & goal generation as the user types (zero API keys)
+  const parsed = useMemo(
+    () => parseOrGenerateRoutine(descriptionText, variationSeed),
+    [descriptionText, variationSeed]
+  );
 
-    if (descriptionText.trim().length < 4) {
-      setError('Enter or paste a workout description to build a routine.');
-      return;
-    }
-
-    setExtracting(true);
-    try {
-      const token = await getIdToken();
-      const extracted = await importRoutineFromText(token, descriptionText.trim());
-      setResult(extracted);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not create a routine from that text.');
-      setResult(null);
-    } finally {
-      setExtracting(false);
-    }
-  };
-
-  const buildDraftWorkout = (extracted: RoutineImportResponse): Workout => {
+  const buildDraftWorkout = (): Workout => {
     const now = new Date().toISOString();
     return {
       id: createId(),
-      title: extracted.title,
-      description: extracted.description,
-      exercises: extracted.exercises,
+      title: parsed.title || 'Imported Routine',
+      description: parsed.description,
+      exercises: parsed.exercises.map(({ matchedCatalog: _matched, ...exercise }) => ({
+        ...exercise,
+        id: createId(),
+      })),
       createdAt: now,
       updatedAt: now,
     };
   };
 
   const handleSaveNow = async () => {
-    if (!result) return;
+    if (parsed.exercises.length === 0) return;
+    setSaveError(null);
     setSaving(true);
     try {
-      await onSaveDirectly(buildDraftWorkout(result));
+      await onSaveDirectly(buildDraftWorkout());
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not save imported routine.');
+      setSaveError(err instanceof Error ? err.message : 'Could not save imported routine.');
       setSaving(false);
     }
   };
+
+  const hasExercises = parsed.exercises.length > 0;
+  const estSeconds = useMemo(
+    () => (hasExercises ? estimateWorkoutSeconds({ exercises: parsed.exercises }) : 0),
+    [hasExercises, parsed.exercises]
+  );
 
   return (
     <section className="space-y-8">
@@ -84,42 +77,52 @@ export function ImportVideoView({ onOpenInBuilder, onSaveDirectly }: ImportVideo
           Build from Description
         </h1>
         <p className="text-sm text-ash sm:text-base">
-          Paste a workout description, notes, or training goal below. IronDeck parses exercises, sets, reps, timed intervals, and rest periods into a ready-to-run routine.
+          Paste workout notes or type a short training goal. Exercises, sets, reps, timers, and rest intervals parse live as you type—completely locally with zero external API keys.
         </p>
       </div>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
-        {/* Left column: Description text form */}
-        <form
-          onSubmit={handleGenerate}
-          className="deck-panel rounded-sm p-5 sm:p-6 space-y-5 lg:col-span-6"
-          noValidate
-        >
-          <div className="space-y-2">
+        {/* Left column: Live description editor + quick examples + parse hints */}
+        <div className="deck-panel rounded-sm p-5 sm:p-6 space-y-5 lg:col-span-6">
+          <div className="space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <label htmlFor="routine-description-input" className="text-sm font-semibold text-chalk">
-                Workout Description
+              <label
+                htmlFor="routine-description-input"
+                className="text-sm font-semibold text-chalk"
+              >
+                Workout Notes or Goal
               </label>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => {
                     setDescriptionText(SAMPLE_STRENGTH_TEXT);
-                    setError(null);
+                    setSaveError(null);
                   }}
                   className="min-h-[34px] rounded-sm border border-iron bg-well px-2.5 text-xs font-semibold text-ash transition-colors hover:border-iron-bright hover:text-chalk whitespace-nowrap cursor-pointer"
                 >
-                  Strength Example
+                  Strength Notes
                 </button>
                 <button
                   type="button"
                   onClick={() => {
                     setDescriptionText(SAMPLE_HIIT_TEXT);
-                    setError(null);
+                    setSaveError(null);
                   }}
                   className="min-h-[34px] rounded-sm border border-iron bg-well px-2.5 text-xs font-semibold text-ash transition-colors hover:border-iron-bright hover:text-chalk whitespace-nowrap cursor-pointer"
                 >
-                  HIIT Example
+                  HIIT Circuit
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDescriptionText(SAMPLE_GOAL_TEXT);
+                    setVariationSeed(0);
+                    setSaveError(null);
+                  }}
+                  className="min-h-[34px] rounded-sm border border-iron bg-well px-2.5 text-xs font-semibold text-ash transition-colors hover:border-iron-bright hover:text-chalk whitespace-nowrap cursor-pointer"
+                >
+                  Goal Prompt
                 </button>
               </div>
             </div>
@@ -130,86 +133,121 @@ export function ImportVideoView({ onOpenInBuilder, onSaveDirectly }: ImportVideo
               value={descriptionText}
               onChange={(e) => {
                 setDescriptionText(e.target.value);
-                if (error) setError(null);
+                if (saveError) setSaveError(null);
               }}
               maxLength={12000}
-              placeholder="Paste a video description, workout breakdown, or describe what you want to train (e.g., 4x10 goblet squats with 75s rest, 3x45s forearm planks with 30s rest)..."
-              className="w-full rounded-sm border border-iron bg-well p-3.5 text-sm leading-relaxed text-chalk placeholder:text-ash/60 transition-colors hover:border-iron-bright focus:border-amber-crt"
+              placeholder={`Paste exercises line by line:\nGoblet squats 4x10 75s rest\nThree sets of 12 pushups 60s rest\nForearm plank 3x45s 30s rest\n\nOr type a goal:\n20 min kettlebell full body HIIT`}
+              className="w-full rounded-sm border border-iron bg-well p-3.5 text-sm leading-relaxed text-chalk placeholder:text-ash/55 transition-colors hover:border-iron-bright focus:border-amber-crt"
             />
-            <div className="flex items-center justify-between text-xs text-ash font-mono tabular-nums">
-              <span>Supports rep-based sets, timed intervals, or plain goals</span>
-              <span>{descriptionText.length}/12000</span>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ash font-mono tabular-nums">
+              <span>Live parser active</span>
+              <div className="flex items-center gap-3">
+                {descriptionText.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDescriptionText('');
+                      setSaveError(null);
+                    }}
+                    className="font-sans text-xs font-semibold text-ash hover:text-chalk cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                )}
+                <span>{descriptionText.length}/12000</span>
+              </div>
             </div>
           </div>
 
-          {error && (
+          {/* Compact syntax reference */}
+          <div className="border-t border-iron/70 pt-3.5 text-xs text-ash leading-relaxed">
+            <span className="font-semibold text-chalk">Recognized formats:</span>{' '}
+            <span className="font-mono text-chalk/85">4x10 squats 90s rest</span> ·{' '}
+            <span className="font-mono text-chalk/85">three sets of 12 pushups</span> ·{' '}
+            <span className="font-mono text-chalk/85">3x45s plank 30s rest</span> ·{' '}
+            <span className="font-mono text-chalk/85">40s on / 20s off</span> ·{' '}
+            <span className="font-mono text-chalk/85">25 min dumbbell upper</span>
+          </div>
+
+          {/* Per-line parse hints */}
+          {parsed.hints.length > 0 && (
+            <div
+              role="status"
+              className="rounded-sm border border-amber-crt/40 bg-amber-crt/5 p-3.5 space-y-2"
+            >
+              <div className="flex items-center gap-2 text-xs font-semibold text-amber-crt">
+                <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>
+                  {parsed.hints.length === 1
+                    ? '1 line could not be parsed'
+                    : `${parsed.hints.length} lines could not be parsed`}
+                </span>
+              </div>
+              <ul className="space-y-1.5 text-xs text-ash">
+                {parsed.hints.slice(0, 4).map((hint) => (
+                  <li key={`${hint.lineNumber}-${hint.rawText}`} className="leading-relaxed">
+                    <span className="font-mono text-chalk mr-1.5">Line {hint.lineNumber}:</span>
+                    <span className="text-chalk/85">“{hint.rawText}”</span> — {hint.reason}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {saveError && (
             <div
               role="alert"
               className="rounded-sm border border-rust bg-rust/10 px-4 py-3 text-xs font-semibold leading-relaxed text-chalk"
             >
-              {error}
+              {saveError}
             </div>
           )}
+        </div>
 
-          <button
-            type="submit"
-            disabled={extracting}
-            className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-sm bg-amber-crt px-5 py-2.5 text-sm font-semibold text-canvas transition-colors hover:bg-amber-bright active:scale-[0.98] disabled:opacity-60 whitespace-nowrap cursor-pointer"
-          >
-            {extracting ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                Building Routine...
-              </>
-            ) : (
-              <>
-                Create Routine
-                <ArrowRight className="h-4 w-4" aria-hidden="true" />
-              </>
-            )}
-          </button>
-        </form>
-
-        {/* Right column: Extracted routine preview */}
+        {/* Right column: Instant live routine preview */}
         <div className="deck-panel rounded-sm p-5 sm:p-6 space-y-5 lg:col-span-6">
-          {extracting ? (
-            <div className="space-y-4 py-10 text-center">
-              <Loader2 className="mx-auto h-7 w-7 animate-spin text-amber-crt" aria-hidden="true" />
-              <div className="space-y-1">
-                <h2 className="font-display text-2xl font-bold text-chalk">
-                  Structuring your routine
-                </h2>
-                <p className="text-xs text-ash">
-                  Identifying exercises, sets, reps, timers, and rest intervals.
-                </p>
-              </div>
-            </div>
-          ) : result ? (
+          {hasExercises ? (
             <div className="space-y-5">
-              <div className="space-y-1.5 border-b border-iron pb-4">
-                <div className="font-mono text-xs text-sage-ox">Routine ready</div>
+              <div className="space-y-2 border-b border-iron pb-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-mono text-xs text-sage-ox">
+                    {parsed.mode === 'generated'
+                      ? 'Built from training goal'
+                      : 'Parsed from notes'}
+                  </span>
+
+                  {parsed.mode === 'generated' && (
+                    <button
+                      type="button"
+                      onClick={() => setVariationSeed((s) => s + 1)}
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-sm border border-iron bg-well px-3 text-xs font-semibold text-chalk transition-colors hover:border-iron-bright hover:bg-elevated whitespace-nowrap cursor-pointer"
+                    >
+                      <Shuffle className="h-3.5 w-3.5 text-amber-crt" aria-hidden="true" />
+                      Shuffle Exercises
+                    </button>
+                  )}
+                </div>
+
                 <h2 className="font-display text-3xl font-bold text-chalk leading-tight">
-                  {result.title}
+                  {parsed.title}
                 </h2>
+
                 <div className="flex flex-wrap items-center gap-x-2 text-xs font-mono text-ash tabular-nums">
                   <span>
-                    {result.exercises.length}{' '}
-                    {result.exercises.length === 1 ? 'exercise' : 'exercises'}
+                    {parsed.exercises.length}{' '}
+                    {parsed.exercises.length === 1 ? 'exercise' : 'exercises'}
                   </span>
                   <span aria-hidden="true">·</span>
-                  <span>
-                    ~{formatDurationShort(estimateWorkoutSeconds({ exercises: result.exercises }))}
-                  </span>
+                  <span>~{formatDurationShort(estSeconds)}</span>
                 </div>
-                {result.description && (
-                  <p className="pt-1 text-sm text-chalk/85">{result.description}</p>
-                )}
-                <p className="text-xs text-ash">{result.sourceSummary}</p>
+
+                <p className="text-xs text-ash">{parsed.sourceSummary}</p>
               </div>
 
               <ol className="divide-y divide-iron/70 max-h-[380px] overflow-y-auto pr-1">
-                {result.exercises.map((ex, idx) => (
-                  <li key={ex.id} className="py-3 space-y-1">
+                {parsed.exercises.map((ex, idx) => (
+                  <li key={`${ex.name}-${idx}`} className="py-3 space-y-1">
                     <div className="flex items-baseline justify-between gap-4">
                       <span className="text-sm font-semibold text-chalk">
                         <span className="mr-2 font-mono text-xs text-amber-crt tabular-nums">
@@ -234,16 +272,17 @@ export function ImportVideoView({ onOpenInBuilder, onSaveDirectly }: ImportVideo
                   type="button"
                   onClick={handleSaveNow}
                   disabled={saving}
-                  className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-sm bg-amber-crt px-4 py-2.5 text-sm font-semibold text-canvas transition-colors hover:bg-amber-bright disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                  className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-sm bg-amber-crt px-4 py-2.5 text-sm font-semibold text-canvas transition-colors hover:bg-amber-bright active:scale-[0.98] disabled:opacity-50 whitespace-nowrap cursor-pointer"
                 >
                   <Save className="h-4 w-4" aria-hidden="true" />
                   {saving ? 'Saving...' : 'Save to My Routines'}
                 </button>
                 <button
                   type="button"
-                  onClick={() => onOpenInBuilder(buildDraftWorkout(result))}
-                  className="inline-flex min-h-[46px] items-center justify-center rounded-sm border border-iron bg-well px-4 py-2.5 text-sm font-semibold text-chalk transition-colors hover:border-iron-bright whitespace-nowrap cursor-pointer"
+                  onClick={() => onOpenInBuilder(buildDraftWorkout())}
+                  className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-sm border border-iron bg-well px-4 py-2.5 text-sm font-semibold text-chalk transition-colors hover:border-iron-bright whitespace-nowrap cursor-pointer"
                 >
+                  <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
                   Review in Builder
                 </button>
               </div>
@@ -251,20 +290,23 @@ export function ImportVideoView({ onOpenInBuilder, onSaveDirectly }: ImportVideo
           ) : (
             <div className="space-y-4 py-4">
               <h2 className="font-display text-2xl font-bold text-chalk">
-                Tips for Best Results
+                Live Preview
               </h2>
-              <ol className="space-y-3 text-sm text-ash">
+              <p className="text-sm text-ash">
+                Start typing or tap an example on the left to see your routine assemble in real time.
+              </p>
+              <ol className="space-y-3 text-sm text-ash pt-1">
                 <li>
                   <span className="font-mono text-xs text-amber-crt mr-2">01</span>
-                  <strong className="text-chalk font-semibold">Paste raw workout notes:</strong> Copy descriptions from training plans, captions, or notebooks—IronDeck automatically separates rep-based sets from timed intervals.
+                  <strong className="text-chalk font-semibold">Natural phrasing & typos:</strong> Understands written numbers (“three sets of twelve”), shorthand (“db bench 4x10”), and typo corrections automatically.
                 </li>
                 <li>
                   <span className="font-mono text-xs text-amber-crt mr-2">02</span>
-                  <strong className="text-chalk font-semibold">Or describe a goal:</strong> Write something like “25 min kettlebell full-body with 45s work / 20s rest” and it will draft a complete routine.
+                  <strong className="text-chalk font-semibold">Sets or timers:</strong> Automatically routes reps to manual set check-offs and durations (`45s`, `1 min`, `40s on / 20s off`, `Tabata`) to the live countdown gauge.
                 </li>
                 <li>
                   <span className="font-mono text-xs text-amber-crt mr-2">03</span>
-                  <strong className="text-chalk font-semibold">Tweak before training:</strong> Save the parsed routine straight to your profile or open it in the Routine Builder to adjust sets, timers, or rest periods.
+                  <strong className="text-chalk font-semibold">Goal generator:</strong> Describe a time limit, equipment, and focus (e.g., “20 min dumbbell upper body”) and shuffle exercises until it fits your session.
                 </li>
               </ol>
             </div>
