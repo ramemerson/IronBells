@@ -1,18 +1,23 @@
 import { useEffect, useState } from 'react';
-import { ClipboardList, Dumbbell, Plus, X } from 'lucide-react';
+import { ClipboardList, Dumbbell, FileText, LogOut, Plus, X } from 'lucide-react';
 import { Workout } from './domain/types';
+import { useAuth } from './context/AuthContext';
 import { useWorkoutStore } from './hooks/useWorkoutStore';
+import { LoginPage } from './components/LoginPage';
 import { RoutinesView } from './components/RoutinesView';
 import { RoutineBuilder } from './components/RoutineBuilder';
 import { LiveRunner } from './components/LiveRunner';
 import { HistoryView } from './components/HistoryView';
+import { ImportVideoView } from './components/ImportVideoView';
 
-type AppView = 'routines' | 'builder' | 'runner' | 'history';
+type AppView = 'routines' | 'import' | 'builder' | 'runner' | 'history';
 
 export default function App() {
+  const { user, loading: authLoading, signOut } = useAuth();
   const store = useWorkoutStore();
   const [view, setView] = useState<AppView>('routines');
   const [editingWorkout, setEditingWorkout] = useState<Workout | null>(null);
+  const [builderIsDraft, setBuilderIsDraft] = useState(false);
   const [activeWorkout, setActiveWorkout] = useState<Workout | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -22,13 +27,47 @@ export default function App() {
     return () => window.clearTimeout(id);
   }, [toast]);
 
+  // Reset transient views when signing out
+  useEffect(() => {
+    if (!user) {
+      setView('routines');
+      setEditingWorkout(null);
+      setBuilderIsDraft(false);
+      setActiveWorkout(null);
+      setToast(null);
+    }
+  }, [user]);
+
+  if (authLoading) {
+    return (
+      <div className="min-h-dvh flex items-center justify-center bg-canvas text-chalk px-4">
+        <div className="space-y-2 text-center">
+          <div className="font-display text-3xl font-bold tracking-wide text-chalk">IronDeck</div>
+          <p className="font-mono text-xs text-ash">Loading profile...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <LoginPage />;
+  }
+
   const openNewBuilder = () => {
     setEditingWorkout(null);
+    setBuilderIsDraft(false);
     setView('builder');
   };
 
   const openEditBuilder = (workout: Workout) => {
     setEditingWorkout(workout);
+    setBuilderIsDraft(false);
+    setView('builder');
+  };
+
+  const openImportedDraftInBuilder = (draftWorkout: Workout) => {
+    setEditingWorkout(draftWorkout);
+    setBuilderIsDraft(true);
     setView('builder');
   };
 
@@ -38,11 +77,18 @@ export default function App() {
   };
 
   const handleSaveWorkout = async (workout: Workout) => {
-    const isEdit = editingWorkout !== null;
+    const isEdit = editingWorkout !== null && !builderIsDraft;
     await store.saveWorkout(workout);
     setEditingWorkout(null);
+    setBuilderIsDraft(false);
     setView('routines');
-    setToast(isEdit ? `Updated "${workout.title}".` : `Saved "${workout.title}" to this device.`);
+    setToast(isEdit ? `Updated "${workout.title}".` : `Saved "${workout.title}" to your profile.`);
+  };
+
+  const handleSaveImportedWorkout = async (workout: Workout) => {
+    await store.saveWorkout(workout);
+    setView('routines');
+    setToast(`Imported "${workout.title}" into your routines.`);
   };
 
   const handleDuplicateWorkout = async (workout: Workout) => {
@@ -57,7 +103,7 @@ export default function App() {
 
   const handleSeedStarters = async () => {
     await store.seedStarterWorkouts();
-    setToast('Starter routines added to this device.');
+    setToast('Starter routines added to your profile.');
   };
 
   const handleCompleteSession = async (summary: {
@@ -110,6 +156,18 @@ export default function App() {
               </button>
               <button
                 type="button"
+                onClick={() => setView('import')}
+                aria-current={view === 'import' ? 'page' : undefined}
+                className={`py-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  view === 'import'
+                    ? 'text-chalk border-b-2 border-amber-crt'
+                    : 'text-ash hover:text-chalk'
+                }`}
+              >
+                Import
+              </button>
+              <button
+                type="button"
                 onClick={() => setView('history')}
                 aria-current={view === 'history' ? 'page' : undefined}
                 className={`py-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
@@ -140,10 +198,10 @@ export default function App() {
       {/* Main Content Container */}
       <main
         className={`mx-auto w-full max-w-6xl flex-1 px-4 sm:px-6 lg:px-8 ${
-          isRunningWorkout ? 'py-5 sm:py-8' : 'py-6 sm:py-10 pb-24 md:pb-12'
+          isRunningWorkout ? 'py-5 sm:py-8' : 'py-6 sm:py-10 pb-24 md:pb-10'
         }`}
       >
-        {/* Localized storage error banner */}
+        {/* Localized error banner */}
         {store.error && (
           <div
             role="alert"
@@ -194,12 +252,20 @@ export default function App() {
           />
         )}
 
+        {view === 'import' && (
+          <ImportVideoView
+            onOpenInBuilder={openImportedDraftInBuilder}
+            onSaveDirectly={handleSaveImportedWorkout}
+          />
+        )}
+
         {view === 'builder' && (
           <RoutineBuilder
             initialWorkout={editingWorkout}
             onSave={handleSaveWorkout}
             onCancel={() => {
               setEditingWorkout(null);
+              setBuilderIsDraft(false);
               setView('routines');
             }}
           />
@@ -228,13 +294,35 @@ export default function App() {
         )}
       </main>
 
-      {/* Mobile Bottom Navigation Bar (hidden during active workout runner, keeps aggregate sticky <= 15%) */}
+      {/* Quiet Profile Footer Bar (keeps top bar strictly 3-zone while providing Sign Out) */}
+      {!isRunningWorkout && (
+        <footer className="border-t border-iron/70 pb-20 md:pb-0">
+          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-4 text-xs text-ash sm:px-6 lg:px-8">
+            <span className="truncate">
+              Signed in as{' '}
+              <span className="font-mono text-chalk/90">
+                {user.email || user.displayName || 'Profile'}
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={signOut}
+              className="inline-flex min-h-[36px] items-center gap-1.5 font-semibold text-ash transition-colors hover:text-chalk whitespace-nowrap cursor-pointer"
+            >
+              <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+              Sign Out
+            </button>
+          </div>
+        </footer>
+      )}
+
+      {/* Mobile Bottom Navigation Bar (4 tabs, hidden during live workout, <= 15% sticky height) */}
       {!isRunningWorkout && (
         <nav
           aria-label="Mobile navigation"
           className="fixed bottom-0 left-0 right-0 z-30 border-t border-iron bg-canvas/95 backdrop-blur-sm pb-safe md:hidden"
         >
-          <div className="grid h-14 grid-cols-3 items-center">
+          <div className="grid h-14 grid-cols-4 items-center">
             <button
               type="button"
               onClick={() => setView('routines')}
@@ -245,6 +333,18 @@ export default function App() {
             >
               <Dumbbell className="h-5 w-5" aria-hidden="true" />
               <span>Routines</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setView('import')}
+              aria-current={view === 'import' ? 'page' : undefined}
+              className={`flex h-full flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                view === 'import' ? 'text-amber-crt' : 'text-ash hover:text-chalk'
+              }`}
+            >
+              <FileText className="h-5 w-5" aria-hidden="true" />
+              <span>Import</span>
             </button>
 
             <button

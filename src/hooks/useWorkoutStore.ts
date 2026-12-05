@@ -5,9 +5,18 @@ import {
   WorkoutSession,
   buildStarterWorkouts,
   createId,
-  sanitizeBackupPayload,
 } from '../domain/types';
-import { WorkoutRepository, getWorkoutRepository } from '../storage/repository';
+import { useAuth } from '../context/AuthContext';
+import {
+  fetchBackup,
+  fetchSessions,
+  fetchWorkouts,
+  persistSession,
+  persistWorkout,
+  removeSession,
+  removeWorkout,
+  uploadBackup,
+} from '../lib/api';
 
 export interface WorkoutStoreState {
   workouts: Workout[];
@@ -18,75 +27,78 @@ export interface WorkoutStoreState {
   duplicateWorkout: (workout: Workout) => Promise<Workout>;
   deleteWorkout: (id: string) => Promise<void>;
   seedStarterWorkouts: () => Promise<void>;
-  logSession: (session: Omit<WorkoutSession, 'id' | 'completedAt'> & { completedAt?: string }) => Promise<WorkoutSession>;
+  logSession: (
+    session: Omit<WorkoutSession, 'id' | 'completedAt'> & { completedAt?: string }
+  ) => Promise<WorkoutSession>;
   deleteSession: (id: string) => Promise<void>;
   exportBackup: () => Promise<BackupPayload>;
-  importBackupJson: (rawText: string, mode?: 'merge' | 'replace') => Promise<{ workouts: number; sessions: number }>;
+  importBackupJson: (
+    rawText: string,
+    mode?: 'merge' | 'replace'
+  ) => Promise<{ workouts: number; sessions: number }>;
   clearError: () => void;
 }
 
 export function useWorkoutStore(): WorkoutStoreState {
-  const [repo, setRepo] = useState<WorkoutRepository | null>(null);
+  const { user, getIdToken } = useAuth();
   const [workouts, setWorkouts] = useState<Workout[]>([]);
   const [sessions, setSessions] = useState<WorkoutSession[]>([]);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
-  const hydrate = useCallback(async (repository: WorkoutRepository) => {
+  const hydrate = useCallback(async () => {
+    const token = await getIdToken();
     const [loadedWorkouts, loadedSessions] = await Promise.all([
-      repository.listWorkouts(),
-      repository.listSessions(),
+      fetchWorkouts(token),
+      fetchSessions(token),
     ]);
     setWorkouts(loadedWorkouts);
     setSessions(loadedSessions);
-  }, []);
+  }, [getIdToken]);
 
   useEffect(() => {
+    if (!user) {
+      setWorkouts([]);
+      setSessions([]);
+      setLoading(false);
+      setError(null);
+      return;
+    }
+
     let active = true;
-    (async () => {
-      try {
-        const repository = await getWorkoutRepository();
+    setLoading(true);
+    setError(null);
+
+    hydrate()
+      .catch((err) => {
         if (!active) return;
-        setRepo(repository);
-        await hydrate(repository);
-      } catch (err) {
-        if (!active) return;
-        setError(err instanceof Error ? err.message : 'Unable to read on-device storage.');
-      } finally {
+        setError(err instanceof Error ? err.message : 'Unable to load your profile data.');
+      })
+      .finally(() => {
         if (active) setLoading(false);
-      }
-    })();
+      });
 
     return () => {
       active = false;
     };
-  }, [hydrate]);
-
-  const ensureRepo = useCallback(async (): Promise<WorkoutRepository> => {
-    if (repo) return repo;
-    const repository = await getWorkoutRepository();
-    setRepo(repository);
-    return repository;
-  }, [repo]);
+  }, [user, hydrate]);
 
   const saveWorkout = useCallback(
     async (workout: Workout): Promise<Workout> => {
       try {
         setError(null);
-        const repository = await ensureRepo();
-        const saved = await repository.saveWorkout({
-          ...workout,
-          updatedAt: new Date().toISOString(),
-        });
-        await hydrate(repository);
+        const token = await getIdToken();
+        const exists = workouts.some((w) => w.id === workout.id);
+        const saved = await persistWorkout(token, workout, exists);
+        await hydrate();
         return saved;
       } catch (err) {
-        const message = err instanceof Error ? err.message : 'Could not save routine on this device.';
+        const message = err instanceof Error ? err.message : 'Could not save routine.';
         setError(message);
         throw new Error(message);
       }
     },
-    [ensureRepo, hydrate]
+    [getIdToken, workouts, hydrate]
   );
 
   const duplicateWorkout = useCallback(
@@ -100,42 +112,52 @@ export function useWorkoutStore(): WorkoutStoreState {
         updatedAt: now,
         exercises: source.exercises.map((ex) => ({ ...ex, id: createId() })),
       };
-      return saveWorkout(copy);
+      try {
+        setError(null);
+        const token = await getIdToken();
+        const saved = await persistWorkout(token, copy, false);
+        await hydrate();
+        return saved;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Could not duplicate routine.';
+        setError(message);
+        throw new Error(message);
+      }
     },
-    [saveWorkout]
+    [getIdToken, hydrate]
   );
 
   const deleteWorkout = useCallback(
     async (id: string): Promise<void> => {
       try {
         setError(null);
-        const repository = await ensureRepo();
-        await repository.deleteWorkout(id);
-        await hydrate(repository);
+        const token = await getIdToken();
+        await removeWorkout(token, id);
+        await hydrate();
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Could not delete routine.';
         setError(message);
         throw new Error(message);
       }
     },
-    [ensureRepo, hydrate]
+    [getIdToken, hydrate]
   );
 
   const seedStarterWorkouts = useCallback(async (): Promise<void> => {
     try {
       setError(null);
-      const repository = await ensureRepo();
+      const token = await getIdToken();
       const starters = buildStarterWorkouts();
       for (const starter of starters) {
-        await repository.saveWorkout(starter);
+        await persistWorkout(token, starter, false);
       }
-      await hydrate(repository);
+      await hydrate();
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Could not load starter routines.';
       setError(message);
       throw new Error(message);
     }
-  }, [ensureRepo, hydrate]);
+  }, [getIdToken, hydrate]);
 
   const logSession = useCallback(
     async (
@@ -143,14 +165,13 @@ export function useWorkoutStore(): WorkoutStoreState {
     ): Promise<WorkoutSession> => {
       try {
         setError(null);
-        const repository = await ensureRepo();
-        const session: WorkoutSession = {
+        const token = await getIdToken();
+        const saved = await persistSession(token, {
           ...input,
           id: createId(),
           completedAt: input.completedAt ?? new Date().toISOString(),
-        };
-        const saved = await repository.saveSession(session);
-        await hydrate(repository);
+        });
+        await hydrate();
         return saved;
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Could not save session log.';
@@ -158,29 +179,29 @@ export function useWorkoutStore(): WorkoutStoreState {
         throw new Error(message);
       }
     },
-    [ensureRepo, hydrate]
+    [getIdToken, hydrate]
   );
 
   const deleteSession = useCallback(
     async (id: string): Promise<void> => {
       try {
         setError(null);
-        const repository = await ensureRepo();
-        await repository.deleteSession(id);
-        await hydrate(repository);
+        const token = await getIdToken();
+        await removeSession(token, id);
+        await hydrate();
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Could not delete session entry.';
         setError(message);
         throw new Error(message);
       }
     },
-    [ensureRepo, hydrate]
+    [getIdToken, hydrate]
   );
 
   const exportBackup = useCallback(async (): Promise<BackupPayload> => {
-    const repository = await ensureRepo();
-    return repository.exportBackup();
-  }, [ensureRepo]);
+    const token = await getIdToken();
+    return fetchBackup(token);
+  }, [getIdToken]);
 
   const importBackupJson = useCallback(
     async (
@@ -193,16 +214,12 @@ export function useWorkoutStore(): WorkoutStoreState {
       } catch {
         throw new Error('Selected file is not valid JSON.');
       }
-      const payload = sanitizeBackupPayload(parsed);
-      const repository = await ensureRepo();
-      await repository.importBackup(payload, mode);
-      await hydrate(repository);
-      return {
-        workouts: payload.workouts.length,
-        sessions: payload.sessions.length,
-      };
+      const token = await getIdToken();
+      const result = await uploadBackup(token, parsed, mode);
+      await hydrate();
+      return result;
     },
-    [ensureRepo, hydrate]
+    [getIdToken, hydrate]
   );
 
   const clearError = useCallback(() => setError(null), []);

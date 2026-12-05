@@ -1,176 +1,153 @@
 # IronDeck
 
-IronDeck is a lightweight, offline-first workout routine builder and live workout runner built with React, TypeScript, Vite, and Tailwind CSS. It stores all routines and completed session logs directly on the device using IndexedDB (with an automatic `localStorage` fallback) behind a swappable repository interface, making it easy to run on desktop browsers, mobile browsers, static web hosts, or native mobile/desktop wrappers.
+IronDeck is a lightweight workout routine builder, live sets/timers runner, and training log built with React, TypeScript, Express, Drizzle ORM, PostgreSQL, Firebase Authentication (Google Sign-In), and Gemini text-to-routine parsing.
 
 ---
 
-## Prerequisites
+## Architecture Overview
 
-- **Node.js** `20.x` or newer
-- **npm** `10.x` or newer (bundled with Node.js)
-
-No external database, cloud account, or environment secrets are required.
+- **Frontend (Mobile & Desktop)**: Responsive React + Vite SPA with retro sci-fi grunge styling, drift-free wall-clock timers, synthesized Web Audio countdown cues, Screen Wake Lock, and an **Import** tab that builds structured sets/timers routines from any pasted workout description or goal.
+- **Backend (`/api/v1/*`)**: Lightweight Express server (`server.ts`) verifying Firebase ID tokens (`Authorization: Bearer <token>`), enforcing per-user ownership on all database queries, and running server-side Gemini (`gemini-4-hydrogen`) routine parsing.
+- **Database (PostgreSQL + Drizzle ORM)**: Normalized `users`, `workouts`, `exercises`, and `workout_sessions` tables defined in `src/db/schema.ts`. Connects via `SQL_HOST`, `SQL_USER`, `SQL_PASSWORD`, and `SQL_DB_NAME`, so it works identically with a **self-hosted PostgreSQL Docker container** or **Cloud SQL for PostgreSQL**.
 
 ---
 
-## 1. Local Development (macOS, Linux, Windows)
+## 1. Self-Hosting with Docker & PostgreSQL
 
-Clone or download the project, install dependencies, and start the development server:
+The included `Dockerfile` and `docker-compose.yml` spin up two lightweight containers on your server (Linux VPS, home server, macOS, or Windows with Docker Desktop):
+
+1. **`postgres`** (`postgres:16-alpine`): Stores all users, routines, exercises, and completed workout logs in a persistent Docker volume (`irondeck_pgdata`).
+2. **`app`**: Serves both the compiled React frontend (`dist/`) and the Express `/api/v1/*` API on port `3000`.
+
+### Prerequisites
+- **Docker** (`24+`) and **Docker Compose** (`v2+`)
+- A **Firebase project** with **Authentication → Google Sign-In** enabled
+- A **`GEMINI_API_KEY`** from Google AI Studio (used by the **Import** tab to parse workout descriptions into structured routines)
+
+### Step 1 — Configure Firebase Auth for Your Domain
+1. In the [Firebase Console](https://console.firebase.google.com/), open your project and go to **Authentication → Sign-in method** and ensure **Google** is enabled.
+2. Go to **Authentication → Settings → Authorized domains** and add your self-hosted domain or IP (e.g. `workouts.yourdomain.com`; `localhost` is already allowed by default).
+3. Put your Firebase web app configuration into `firebase-applet-config.json` in the project root:
+   ```json
+   {
+     "projectId": "your-firebase-project-id",
+     "appId": "your-firebase-app-id",
+     "apiKey": "your-firebase-web-api-key",
+     "authDomain": "your-firebase-project-id.firebaseapp.com"
+   }
+   ```
+
+### Step 2 — Create `.env`
+Copy the template and set strong database passwords plus your Gemini API key:
 
 ```bash
+cp .env.example .env
+```
+
+Edit `.env`:
+
+```env
+GEMINI_API_KEY="your-gemini-api-key"
+APP_URL="https://workouts.yourdomain.com"
+
+# Docker Compose automatically connects the app container to SQL_HOST=postgres
+SQL_DB_NAME="irondeck"
+SQL_ADMIN_USER="irondeck_admin"
+SQL_ADMIN_PASSWORD="replace-with-a-strong-password"
+SQL_USER="irondeck_admin"
+SQL_PASSWORD="replace-with-a-strong-password"
+```
+
+> **Tip**: For single-server Docker self-hosting, `SQL_USER` and `SQL_ADMIN_USER` can use the same PostgreSQL role and password. If you want separate least-privilege runtime credentials, create a read/write-only role inside PostgreSQL and set `SQL_USER` / `SQL_PASSWORD` to it.
+
+### Step 3 — Start the Containers
+Build and start PostgreSQL and IronDeck in detached mode:
+
+```bash
+docker compose up -d --build
+```
+
+Verify both containers are healthy:
+
+```bash
+docker compose ps
+```
+
+### Step 4 — Push the Database Schema
+Create the PostgreSQL tables (`users`, `workouts`, `exercises`, `workout_sessions`) using Drizzle Kit:
+
+```bash
+docker compose exec app npx drizzle-kit push --config=src/db/drizzle.config.ts
+```
+
+Open `http://<your-server-ip>:3000` in your browser and sign in with Google.
+
+### Step 5 — Put Behind HTTPS (Recommended for Mobile)
+Mobile browsers require **HTTPS** (or `localhost`) for the **Screen Wake Lock API** (keeps your phone screen awake during workouts) and clean Home Screen installs. A minimal **Caddy** reverse proxy automatically provisions Let's Encrypt TLS certificates:
+
+```caddyfile
+workouts.yourdomain.com {
+    reverse_proxy localhost:3000
+}
+```
+
+### Common Docker Operations
+
+- **View logs**:
+  ```bash
+  docker compose logs -f app
+  docker compose logs -f postgres
+  ```
+- **Update & rebuild after code changes**:
+  ```bash
+  git pull
+  docker compose up -d --build
+  docker compose exec app npx drizzle-kit push --config=src/db/drizzle.config.ts
+  ```
+- **Backup PostgreSQL database to a SQL dump**:
+  ```bash
+  docker compose exec -T postgres pg_dump -U irondeck_admin irondeck > irondeck-backup-$(date +%F).sql
+  ```
+- **Restore PostgreSQL database from a SQL dump**:
+  ```bash
+  cat irondeck-backup-2026-01-01.sql | docker compose exec -T postgres psql -U irondeck_admin -d irondeck
+  ```
+- **Stop containers (keeps database volume intact)**:
+  ```bash
+  docker compose down
+  ```
+
+---
+
+## 2. Local Development (macOS, Linux, Windows)
+
+Requires **Node.js 20+**. You can run just the PostgreSQL Docker container locally while running the Node dev server directly:
+
+```bash
+cp .env.example .env
+# Set SQL_HOST="localhost" and passwords in .env
+docker compose up -d postgres
 npm install
+npx drizzle-kit push --config=src/db/drizzle.config.ts
 npm run dev
 ```
 
-The app runs on `http://localhost:3000` and listens on `0.0.0.0` so phones on the same Wi-Fi network can open it via your computer's local IP (for example, `http://192.168.1.42:3000`).
-
-### Useful Scripts
+The Express + Vite development server starts on `http://localhost:3000`.
 
 | Command | Purpose |
 | :--- | :--- |
-| `npm run dev` | Start the local Vite development server on port `3000` |
-| `npm run build` | Build the production static bundle into `dist/` |
-| `npm run preview` | Preview the production `dist/` build locally |
-| `npm run lint` | Run TypeScript type checking (`tsc --noEmit`) |
+| `npm run dev` | Start the full-stack Express + Vite dev server on port `3000` |
+| `npm run build` | Compile the production React bundle into `dist/` |
+| `npm run start` | Start the production server (`NODE_ENV=production`) |
+| `npm run lint` | Run TypeScript type checks (`tsc --noEmit`) |
 
 ---
 
-## 2. Static Web Hosting (Recommended for Cross-Device Use)
+## 3. Using IronDeck on Mobile & Desktop
 
-Because IronDeck has no backend server dependency, hosting the `dist/` folder on any HTTPS static host is the fastest way to use it across both desktop and mobile devices. Serving over **HTTPS** also enables the browser **Screen Wake Lock API** so your phone screen stays awake during workouts.
-
-Build the production bundle:
-
-```bash
-npm run build
-```
-
-Upload or connect your repository to any static host with these settings:
-
-- **Build command**: `npm run build`
-- **Publish / output directory**: `dist`
-
-Compatible hosts include **Cloudflare Pages**, **Vercel**, **Netlify**, **GitHub Pages**, or any **Nginx / Caddy** static server.
-
-### Example: Self-Hosted Static Server (Docker + Nginx)
-
-```dockerfile
-FROM node:20-alpine AS build
-WORKDIR /app
-COPY package*.json ./
-RUN npm ci
-COPY . .
-RUN npm run build
-
-FROM nginx:alpine
-COPY --from=build /app/dist /usr/share/nginx/html
-EXPOSE 80
-```
-
-```bash
-docker build -t irondeck .
-docker run -p 8080:80 irondeck
-```
-
----
-
-## 3. Mobile Setup (iOS & Android Browsers)
-
-You can use IronDeck like a native gym app directly from your mobile browser once hosted over HTTPS:
-
-### iOS (Safari)
-1. Open your deployed IronDeck URL in **Safari**.
-2. Tap the **Share** button.
-3. Select **Add to Home Screen**, then tap **Add**.
-4. Launch IronDeck from your Home Screen.
-
-### Android (Chrome)
-1. Open your deployed IronDeck URL in **Chrome**.
-2. Tap the **⋮** menu in the top-right corner.
-3. Select **Add to Home screen** (or **Install app**).
-4. Launch IronDeck from your app drawer or Home Screen.
-
-> **Mobile notes**:
-> - **Audio cues**: Synthesized via the Web Audio API and unlock automatically on your first button tap (`Start Timer`, `Complete Set`, or `Sound On`). Make sure your phone's hardware silent switch / media volume is turned up.
-> - **Screen Wake Lock**: Automatically keeps the screen awake during active workouts when served over HTTPS (or `localhost`).
-
----
-
-## 4. Native Mobile Packaging (Capacitor — iOS & Android)
-
-If you want to package IronDeck as an installable iOS (`.ipa`) or Android (`.apk` / `.aab`) app, wrap the `dist/` build with **Capacitor**:
-
-```bash
-npm install @capacitor/core
-npm install -D @capacitor/cli
-npx cap init IronDeck com.example.irondeck --web-dir dist
-npm run build
-```
-
-### Add Android
-Requires **Android Studio** and the Android SDK:
-
-```bash
-npm install @capacitor/android
-npx cap add android
-npx cap sync android
-npx cap open android
-```
-
-### Add iOS
-Requires **macOS** with **Xcode** and **CocoaPods**:
-
-```bash
-npm install @capacitor/ios
-npx cap add ios
-npx cap sync ios
-npx cap open ios
-```
-
-After making code changes, rebuild and sync with:
-
-```bash
-npm run build && npx cap sync
-```
-
----
-
-## 5. Native Desktop Packaging (Tauri or Electron)
-
-### Lightweight Option: Tauri (macOS, Windows, Linux)
-Requires the [Rust toolchain](https://rustup.rs/):
-
-```bash
-npm install -D @tauri-apps/cli
-npx tauri init
-```
-
-When prompted by `tauri init`:
-- **Frontend assets location (`frontendDist`)**: `../dist`
-- **Dev server URL (`devUrl`)**: `http://localhost:3000`
-- **Before dev command**: `npm run dev`
-- **Before build command**: `npm run build`
-
-Run or package the native desktop app:
-
-```bash
-npx tauri dev
-npx tauri build
-```
-
----
-
-## 6. On-Device Storage & Cross-Platform Reuse
-
-### How Storage Works
-- **Primary store**: Native browser **IndexedDB** (`irondeck_db`, schema version `1`) with `workouts` and `sessions` object stores.
-- **Fallback store**: Automatic `localStorage` fallback if IndexedDB is unavailable in a restricted browser environment.
-- **Swappable Repository Architecture**: All UI components interact exclusively with the async `WorkoutRepository` contract in `src/storage/repository.ts`. To plug in a native SQLite database (e.g., `@capacitor-community/sqlite` or Tauri SQL) or a cloud sync backend later, implement `WorkoutRepository` and return it from `getWorkoutRepository()` without modifying any UI code.
-
-### Moving Data Between Desktop and Mobile
-Because data is stored locally per device, use the built-in transfer utility to move routines and history between devices:
-
-1. Open the **History** tab and scroll to **Device Backup & Transfer**.
-2. Click **Export Backup** to download a lightweight `irondeck-backup-YYYY-MM-DD.json` file.
-3. Transfer that file to your other device (AirDrop, email, cloud drive, or cable).
-4. On the target device, open **History**, choose **Merge** (keep existing data and add/update from the file) or **Replace**, and click **Import Backup**.
+- **Routines & Live Runner**: Create routines with rep-based **Sets** or timed **Timer** exercises, run them live with drift-free countdowns, synthesized audio beeps, rest timers (`+15s`, `Skip Rest`), and manual set check-offs.
+- **Import Tab**: Paste any workout description, training notes, or brief goal (e.g., `"4x10 goblet squats 75s rest, 3x45s forearm plank 30s rest"`) to build a structured routine automatically, then save or tweak it in the Routine Builder.
+- **Mobile Home Screen Install**:
+  - **iOS Safari**: Open your HTTPS IronDeck URL → **Share** → **Add to Home Screen**.
+  - **Android Chrome**: Open your HTTPS IronDeck URL → **⋮** → **Add to Home screen** / **Install app**.
+- **JSON Profile Backup**: Open the **History** tab at any time to download or re-import a portable `.json` backup of all your routines and completed sessions.

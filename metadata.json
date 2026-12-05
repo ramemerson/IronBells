@@ -1,6 +1,6 @@
 {
   "name": "IronDeck",
-  "description": "Lightweight retro sci-fi grunge workout builder, live sets and timers runner, and on-device session log for mobile and desktop.",
+  "description": "Lightweight retro sci-fi grunge workout builder, live sets and timers runner, and profile session log powered by PostgreSQL and Gemini video routine import.",
   "requestFramePermissions": [],
-  "majorCapabilities": []
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
