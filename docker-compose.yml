@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:17-alpine
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${SQL_DB_NAME:-irondeck}
@@ -11,7 +11,11 @@ services:
     volumes:
       - irondeck_pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${SQL_ADMIN_USER:-irondeck_admin} -d ${SQL_DB_NAME:-irondeck}"]
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${SQL_ADMIN_USER:-irondeck_admin} -d ${SQL_DB_NAME:-irondeck}",
+        ]
       interval: 5s
       timeout: 5s
       retries: 10
