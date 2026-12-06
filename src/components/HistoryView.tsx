@@ -1,5 +1,5 @@
 import { ChangeEvent, useMemo, useRef, useState } from 'react';
-import { Download, Search, Trash2, Upload } from 'lucide-react';
+import { Download, Search, Trash2, Upload, X } from 'lucide-react';
 import {
   BackupPayload,
   WorkoutSession,
@@ -8,6 +8,7 @@ import {
   formatDurationShort,
   formatTimeShort,
 } from '../domain/types';
+import { WorkoutCalendar, toLocalDateKey } from './WorkoutCalendar';
 
 interface HistoryViewProps {
   sessions: WorkoutSession[];
@@ -30,6 +31,7 @@ export function HistoryView({
   onGoToRoutines,
 }: HistoryViewProps) {
   const [query, setQuery] = useState('');
+  const [selectedDateKey, setSelectedDateKey] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
   const [backupNotice, setBackupNotice] = useState<{
@@ -42,13 +44,17 @@ export function HistoryView({
 
   const filtered = useMemo(() => {
     const trimmed = query.trim().toLowerCase();
-    if (!trimmed) return sessions;
-    return sessions.filter(
-      (s) =>
+    return sessions.filter((s) => {
+      if (selectedDateKey && toLocalDateKey(s.completedAt) !== selectedDateKey) {
+        return false;
+      }
+      if (!trimmed) return true;
+      return (
         s.workoutTitle.toLowerCase().includes(trimmed) ||
         s.notes.toLowerCase().includes(trimmed)
-    );
-  }, [sessions, query]);
+      );
+    });
+  }, [sessions, query, selectedDateKey]);
 
   const handleExport = async () => {
     setBackupNotice(null);
@@ -108,7 +114,7 @@ export function HistoryView({
             Session Log
           </h1>
           <p className="text-sm text-ash sm:text-base">
-            Lightweight record of your completed workouts and training notes.
+            Track training consistency across the calendar and review completed workouts.
           </p>
         </div>
 
@@ -136,6 +142,13 @@ export function HistoryView({
         </div>
       </div>
 
+      {/* GitHub-style Workout Activity Calendar */}
+      <WorkoutCalendar
+        sessions={sessions}
+        selectedDateKey={selectedDateKey}
+        onSelectDateKey={setSelectedDateKey}
+      />
+
       {/* Filter input */}
       {sessions.length > 0 && (
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -153,8 +166,21 @@ export function HistoryView({
               className="min-h-[44px] w-full rounded-sm border border-iron bg-well pl-10 pr-4 text-sm text-chalk placeholder:text-ash/70 hover:border-iron-bright focus:border-amber-crt"
             />
           </label>
-          <div className="font-mono text-xs text-ash tabular-nums">
-            Showing {filtered.length} of {sessions.length}
+
+          <div className="flex items-center gap-3 font-mono text-xs text-ash tabular-nums">
+            {selectedDateKey && (
+              <button
+                type="button"
+                onClick={() => setSelectedDateKey(null)}
+                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-sm border border-amber-crt/50 bg-amber-crt/10 px-2.5 font-sans text-xs font-semibold text-amber-crt hover:bg-amber-crt/15 whitespace-nowrap cursor-pointer"
+              >
+                <span>Date: {selectedDateKey}</span>
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )}
+            <span>
+              Showing {filtered.length} of {sessions.length}
+            </span>
           </div>
         </div>
       )}
@@ -175,25 +201,32 @@ export function HistoryView({
             No completed sessions yet
           </h2>
           <p className="text-sm text-ash max-w-lg">
-            Start any workout from your routines library and finish it to log your elapsed time, completed sets, and training notes here.
+            Start any workout from your routines library and finish it to log your elapsed time, completed sets, and training notes here. Your calendar will light up for every active day.
           </p>
           <button
             type="button"
             onClick={onGoToRoutines}
-            className="inline-flex min-h-[44px] items-center justify-center rounded-sm bg-amber-crt px-5 py-2.5 text-sm font-semibold text-canvas transition-colors hover:bg-amber-bright whitespace-nowrap cursor-pointer"
+            className="inline-flex min-h-[44px] items-center justify-center rounded-sm bg-amber-crt px-5 py-2.5 text-sm font-semibold text-accent-ink transition-colors hover:bg-amber-bright whitespace-nowrap cursor-pointer"
           >
             Go to Routines
           </button>
         </div>
       ) : filtered.length === 0 ? (
         <div className="deck-panel rounded-sm p-8 text-center space-y-3">
-          <p className="text-sm font-semibold text-chalk">No sessions match “{query}”</p>
+          <p className="text-sm font-semibold text-chalk">
+            {selectedDateKey
+              ? `No sessions logged on ${selectedDateKey}`
+              : `No sessions match “${query}”`}
+          </p>
           <button
             type="button"
-            onClick={() => setQuery('')}
+            onClick={() => {
+              setQuery('');
+              setSelectedDateKey(null);
+            }}
             className="min-h-[44px] rounded-sm border border-iron px-4 text-xs font-semibold text-chalk hover:border-iron-bright cursor-pointer"
           >
-            Clear Filter
+            Clear Filters
           </button>
         </div>
       ) : (
@@ -243,7 +276,7 @@ export function HistoryView({
                           await onDeleteSession(session.id);
                           setConfirmDeleteId(null);
                         }}
-                        className="min-h-[44px] rounded-sm bg-rust px-3.5 text-xs font-semibold text-chalk hover:opacity-90 whitespace-nowrap cursor-pointer"
+                        className="min-h-[44px] rounded-sm bg-rust px-3.5 text-xs font-semibold text-white hover:opacity-90 whitespace-nowrap cursor-pointer"
                       >
                         Remove
                       </button>

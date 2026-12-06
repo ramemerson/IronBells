@@ -1,17 +1,20 @@
 import { useEffect, useState } from 'react';
-import { ClipboardList, Dumbbell, FileText, Plus, X } from 'lucide-react';
+import { ClipboardList, Dumbbell, FileText, Plus, Settings, X } from 'lucide-react';
 import { Workout } from './domain/types';
 import { useWorkoutStore } from './hooks/useWorkoutStore';
+import { useThemePreferences } from './hooks/useThemePreferences';
 import { RoutinesView } from './components/RoutinesView';
 import { RoutineBuilder } from './components/RoutineBuilder';
 import { LiveRunner } from './components/LiveRunner';
 import { HistoryView } from './components/HistoryView';
 import { ImportVideoView } from './components/ImportVideoView';
+import { SettingsView } from './components/SettingsView';
 
-type AppView = 'routines' | 'import' | 'builder' | 'runner' | 'history';
+type AppView = 'routines' | 'import' | 'builder' | 'runner' | 'history' | 'settings';
 
 export default function App() {
   const store = useWorkoutStore();
+  const theme = useThemePreferences();
   const [view, setView] = useState<AppView>('routines');
   const [editingWorkout, setEditingWorkout] = useState<Workout | null>(null);
   const [builderIsDraft, setBuilderIsDraft] = useState(false);
@@ -149,6 +152,18 @@ export default function App() {
               >
                 History
               </button>
+              <button
+                type="button"
+                onClick={() => setView('settings')}
+                aria-current={view === 'settings' ? 'page' : undefined}
+                className={`py-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  view === 'settings'
+                    ? 'text-chalk border-b-2 border-amber-crt'
+                    : 'text-ash hover:text-chalk'
+                }`}
+              >
+                Settings
+              </button>
             </nav>
 
             {/* Zone 3: Single primary action */}
@@ -156,7 +171,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={openNewBuilder}
-                className="inline-flex min-h-[38px] sm:min-h-[42px] items-center justify-center gap-1.5 rounded-sm bg-amber-crt px-3.5 sm:px-4 text-xs sm:text-sm font-semibold text-canvas transition-colors hover:bg-amber-bright active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex min-h-[38px] sm:min-h-[42px] items-center justify-center gap-1.5 rounded-sm bg-amber-crt px-3.5 sm:px-4 text-xs sm:text-sm font-semibold text-accent-ink transition-colors hover:bg-amber-bright active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Plus className="h-4 w-4" aria-hidden="true" />
                 New Routine
@@ -224,6 +239,8 @@ export default function App() {
             workouts={store.workouts}
             sessions={store.sessions}
             loading={store.loading}
+            viewMode={theme.routinesView}
+            onChangeViewMode={theme.setRoutinesView}
             onStartWorkout={startWorkout}
             onCreateNew={openNewBuilder}
             onEditWorkout={openEditBuilder}
@@ -273,15 +290,30 @@ export default function App() {
             onGoToRoutines={() => setView('routines')}
           />
         )}
+
+        {view === 'settings' && (
+          <SettingsView
+            themeMode={theme.themeMode}
+            accentColor={theme.accentColor}
+            routinesView={theme.routinesView}
+            onChangeThemeMode={theme.setThemeMode}
+            onChangeAccentColor={theme.setAccentColor}
+            onChangeRoutinesView={theme.setRoutinesView}
+            onResetDefaults={() => {
+              theme.resetPreferences();
+              setToast('Display settings reset to defaults.');
+            }}
+          />
+        )}
       </main>
 
-      {/* Mobile Bottom Navigation Bar (4 tabs, hidden during live workout, <= 15% sticky height) */}
+      {/* Mobile Bottom Navigation Bar (5 tabs, hidden during live workout, <= 15% sticky height) */}
       {!isRunningWorkout && (
         <nav
           aria-label="Mobile navigation"
           className="fixed bottom-0 left-0 right-0 z-30 border-t border-iron bg-canvas/95 backdrop-blur-sm pb-safe md:hidden"
         >
-          <div className="grid h-14 grid-cols-4 items-center">
+          <div className="grid h-14 grid-cols-5 items-center">
             <button
               type="button"
               onClick={() => setView('routines')}
@@ -328,6 +360,18 @@ export default function App() {
             >
               <ClipboardList className="h-5 w-5" aria-hidden="true" />
               <span>History</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setView('settings')}
+              aria-current={view === 'settings' ? 'page' : undefined}
+              className={`flex h-full flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                view === 'settings' ? 'text-amber-crt' : 'text-ash hover:text-chalk'
+              }`}
+            >
+              <Settings className="h-5 w-5" aria-hidden="true" />
+              <span>Settings</span>
             </button>
           </div>
         </nav>

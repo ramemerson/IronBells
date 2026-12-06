@@ -1,29 +1,48 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>IronDeck — Workout Runner & Routine Builder</title>
     <meta
       name="description"
-      content="Lightweight retro sci-fi grunge workout builder, live sets and timers runner, and session log for mobile and desktop."
+      content="Lightweight workout builder, live sets and timers runner, and session log for mobile and desktop."
     />
     <meta property="og:title" content="IronDeck — Workout Runner & Routine Builder" />
     <meta
       property="og:description"
-      content="Lightweight retro sci-fi grunge workout builder, live sets and timers runner, and session log for mobile and desktop."
+      content="Lightweight workout builder, live sets and timers runner, and session log for mobile and desktop."
     />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="theme-color" content="#111312" />
+    <meta name="theme-color" content="#000000" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Public+Sans:wght@400;600&display=swap"
       rel="stylesheet"
     />
+    <script>
+      (function () {
+        try {
+          var raw = localStorage.getItem('irondeck_prefs_v1');
+          if (!raw) return;
+          var prefs = JSON.parse(raw);
+          var root = document.documentElement;
+          if (prefs.themeMode === 'light') {
+            root.classList.remove('dark');
+            root.classList.add('light');
+            var meta = document.querySelector('meta[name="theme-color"]');
+            if (meta) meta.setAttribute('content', '#F5F5F3');
+          }
+          if (typeof prefs.accentColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(prefs.accentColor)) {
+            root.style.setProperty('--color-amber-crt', prefs.accentColor);
+          }
+        } catch (e) {}
+      })();
+    </script>
   </head>
-  <body class="bg-[#111312] text-[#ECE8DF] antialiased selection:bg-[#E59B2C]/30 selection:text-[#ECE8DF]">
+  <body class="bg-canvas text-chalk antialiased selection:bg-amber-crt/30 selection:text-chalk">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

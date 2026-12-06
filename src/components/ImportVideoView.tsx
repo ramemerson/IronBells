@@ -342,7 +342,7 @@ export function ImportVideoView({ onOpenInBuilder, onSaveDirectly }: ImportVideo
                   type="button"
                   onClick={handleSaveNow}
                   disabled={saving}
-                  className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-sm bg-amber-crt px-4 py-2.5 text-sm font-semibold text-canvas transition-colors hover:bg-amber-bright active:scale-[0.98] disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                  className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-sm bg-amber-crt px-4 py-2.5 text-sm font-semibold text-accent-ink transition-colors hover:bg-amber-bright active:scale-[0.98] disabled:opacity-50 whitespace-nowrap cursor-pointer"
                 >
                   <Save className="h-4 w-4" aria-hidden="true" />
                   {saving ? 'Saving...' : 'Save to My Routines'}

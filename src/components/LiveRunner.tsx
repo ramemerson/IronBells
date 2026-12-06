@@ -67,7 +67,8 @@ function CircularGauge({
   const circumference = 2 * Math.PI * radius;
   const clamped = Math.max(0, Math.min(1, progress));
   const dashOffset = circumference * (1 - clamped);
-  const strokeColor = accent === 'amber' ? '#E59B2C' : '#63A878';
+  const strokeColor =
+    accent === 'amber' ? 'var(--color-amber-crt)' : 'var(--color-sage-ox)';
 
   return (
     <div className="relative mx-auto flex h-[236px] w-[236px] items-center justify-center">
@@ -84,7 +85,7 @@ function CircularGauge({
           cy={size / 2}
           r={radius}
           fill="none"
-          stroke="#252B28"
+          stroke="var(--color-elevated)"
           strokeWidth={stroke}
         />
         {/* Retro segmented tick marks */}
@@ -93,7 +94,7 @@ function CircularGauge({
           cy={size / 2}
           r={radius - 13}
           fill="none"
-          stroke="#2D3330"
+          stroke="var(--color-iron)"
           strokeWidth={2}
           strokeDasharray="2 10"
         />
@@ -851,7 +852,7 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
               type="button"
               onClick={handleSaveLog}
               disabled={savingLog}
-              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-sm bg-amber-crt px-6 py-2.5 text-sm font-semibold text-canvas transition-colors hover:bg-amber-bright active:scale-[0.98] disabled:opacity-50 whitespace-nowrap cursor-pointer"
+              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-sm bg-amber-crt px-6 py-2.5 text-sm font-semibold text-accent-ink transition-colors hover:bg-amber-bright active:scale-[0.98] disabled:opacity-50 whitespace-nowrap cursor-pointer"
             >
               <Check className="h-4 w-4" aria-hidden="true" />
               {savingLog ? 'Saving Log...' : 'Save to Log'}
@@ -967,7 +968,7 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
             <button
               type="button"
               onClick={onExit}
-              className="min-h-[44px] rounded-sm bg-rust px-4 text-xs font-semibold text-chalk hover:opacity-90 whitespace-nowrap cursor-pointer"
+              className="min-h-[44px] rounded-sm bg-rust px-4 text-xs font-semibold text-white hover:opacity-90 whitespace-nowrap cursor-pointer"
             >
               Exit Workout
             </button>
@@ -1037,7 +1038,7 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
                 <button
                   type="button"
                   onClick={handleSkipRest}
-                  className="inline-flex min-h-[52px] items-center justify-center gap-1.5 rounded-sm bg-amber-crt px-3 text-sm font-semibold text-canvas transition-colors hover:bg-amber-bright active:scale-[0.98] whitespace-nowrap cursor-pointer"
+                  className="inline-flex min-h-[52px] items-center justify-center gap-1.5 rounded-sm bg-amber-crt px-3 text-sm font-semibold text-accent-ink transition-colors hover:bg-amber-bright active:scale-[0.98] whitespace-nowrap cursor-pointer"
                 >
                   <SkipForward className="h-4 w-4" aria-hidden="true" />
                   Skip Break
@@ -1143,7 +1144,7 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
                     <button
                       type="button"
                       onClick={handleCompleteTimerManually}
-                      className="inline-flex min-h-[54px] items-center justify-center gap-1.5 rounded-sm bg-sage-ox px-3 text-sm font-semibold text-canvas transition-colors hover:opacity-90 active:scale-[0.98] whitespace-nowrap cursor-pointer"
+                      className="inline-flex min-h-[54px] items-center justify-center gap-1.5 rounded-sm bg-sage-ox px-3 text-sm font-semibold text-white transition-colors hover:opacity-90 active:scale-[0.98] whitespace-nowrap cursor-pointer"
                     >
                       <SkipForward className="h-4 w-4" aria-hidden="true" />
                       Skip Break
@@ -1203,7 +1204,7 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
                     <button
                       type="button"
                       onClick={handleToggleTimerRun}
-                      className="inline-flex min-h-[54px] items-center justify-center gap-2 rounded-sm bg-amber-crt px-5 text-base font-semibold text-canvas transition-colors hover:bg-amber-bright active:scale-[0.98] sm:col-span-6 whitespace-nowrap cursor-pointer"
+                      className="inline-flex min-h-[54px] items-center justify-center gap-2 rounded-sm bg-amber-crt px-5 text-base font-semibold text-accent-ink transition-colors hover:bg-amber-bright active:scale-[0.98] sm:col-span-6 whitespace-nowrap cursor-pointer"
                     >
                       {isRunning ? (
                         <>
@@ -1260,7 +1261,7 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
                     <button
                       type="button"
                       onClick={handleCompleteCircuitStep}
-                      className="inline-flex min-h-[56px] flex-1 items-center justify-center gap-2 rounded-sm bg-amber-crt px-5 text-base font-semibold text-canvas transition-colors hover:bg-amber-bright active:scale-[0.98] whitespace-nowrap cursor-pointer"
+                      className="inline-flex min-h-[56px] flex-1 items-center justify-center gap-2 rounded-sm bg-amber-crt px-5 text-base font-semibold text-accent-ink transition-colors hover:bg-amber-bright active:scale-[0.98] whitespace-nowrap cursor-pointer"
                     >
                       <Check className="h-5 w-5" aria-hidden="true" />
                       {exerciseIdx < workout.exercises.length - 1
@@ -1305,7 +1306,7 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
                             <span
                               className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-sm border transition-colors ${
                                 done
-                                  ? 'border-sage-ox bg-sage-ox text-canvas'
+                                  ? 'border-sage-ox bg-sage-ox text-white'
                                   : isNext
                                     ? 'border-amber-crt text-amber-crt'
                                     : 'border-iron-bright text-ash'
@@ -1348,7 +1349,7 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
                   <button
                     type="button"
                     onClick={handleCompleteNextSet}
-                    className="inline-flex min-h-[54px] w-full items-center justify-center gap-2 rounded-sm bg-amber-crt px-5 text-base font-semibold text-canvas transition-colors hover:bg-amber-bright active:scale-[0.98] whitespace-nowrap cursor-pointer"
+                    className="inline-flex min-h-[54px] w-full items-center justify-center gap-2 rounded-sm bg-amber-crt px-5 text-base font-semibold text-accent-ink transition-colors hover:bg-amber-bright active:scale-[0.98] whitespace-nowrap cursor-pointer"
                   >
                     <Check className="h-5 w-5" aria-hidden="true" />
                     {nextUncheckedSetIndex >= 0
@@ -1426,7 +1427,7 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
                     className={`inline-flex min-h-[38px] items-center gap-1 rounded-sm border px-2.5 font-mono text-xs font-semibold tabular-nums transition-colors cursor-pointer ${
                       workDoneInRound
                         ? isSelectedRound
-                          ? 'border-sage-ox bg-sage-ox text-canvas'
+                          ? 'border-sage-ox bg-sage-ox text-white'
                           : 'border-sage-ox/60 bg-sage-ox/15 text-sage-ox'
                         : isSelectedRound
                           ? 'border-amber-crt bg-amber-crt/15 text-chalk'

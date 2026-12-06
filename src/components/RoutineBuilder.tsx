@@ -365,7 +365,7 @@ export function RoutineBuilder({ initialWorkout, onSave, onCancel }: RoutineBuil
                 type="button"
                 onClick={() => handleStructureChange('standard')}
                 className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-sm px-3.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                  !isCircuit ? 'bg-amber-crt text-canvas' : 'text-ash hover:text-chalk'
+                  !isCircuit ? 'bg-amber-crt text-accent-ink' : 'text-ash hover:text-chalk'
                 }`}
               >
                 <Layers className="h-3.5 w-3.5" aria-hidden="true" />
@@ -375,7 +375,7 @@ export function RoutineBuilder({ initialWorkout, onSave, onCancel }: RoutineBuil
                 type="button"
                 onClick={() => handleStructureChange('circuit')}
                 className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-sm px-3.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                  isCircuit ? 'bg-amber-crt text-canvas' : 'text-ash hover:text-chalk'
+                  isCircuit ? 'bg-amber-crt text-accent-ink' : 'text-ash hover:text-chalk'
                 }`}
               >
                 <Repeat className="h-3.5 w-3.5" aria-hidden="true" />
@@ -530,7 +530,7 @@ export function RoutineBuilder({ initialWorkout, onSave, onCancel }: RoutineBuil
                           onClick={() => switchMode(exercise.id, 'sets')}
                           className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-sm px-2.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                             exercise.mode === 'sets'
-                              ? 'bg-amber-crt text-canvas'
+                              ? 'bg-amber-crt text-accent-ink'
                               : 'text-ash hover:text-chalk'
                           }`}
                         >
@@ -542,7 +542,7 @@ export function RoutineBuilder({ initialWorkout, onSave, onCancel }: RoutineBuil
                           onClick={() => switchMode(exercise.id, 'timer')}
                           className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-sm px-2.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                             exercise.mode === 'timer'
-                              ? 'bg-amber-crt text-canvas'
+                              ? 'bg-amber-crt text-accent-ink'
                               : 'text-ash hover:text-chalk'
                           }`}
                         >
@@ -554,7 +554,7 @@ export function RoutineBuilder({ initialWorkout, onSave, onCancel }: RoutineBuil
                           onClick={() => switchMode(exercise.id, 'break')}
                           className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-sm px-2.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                             exercise.mode === 'break'
-                              ? 'bg-sage-ox text-canvas'
+                              ? 'bg-sage-ox text-white'
                               : 'text-ash hover:text-chalk'
                           }`}
                         >
@@ -851,7 +851,7 @@ export function RoutineBuilder({ initialWorkout, onSave, onCancel }: RoutineBuil
         <button
           type="submit"
           disabled={saving}
-          className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-sm bg-amber-crt px-6 py-2.5 text-sm font-semibold text-canvas transition-colors hover:bg-amber-bright active:scale-[0.98] disabled:opacity-50 whitespace-nowrap cursor-pointer"
+          className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-sm bg-amber-crt px-6 py-2.5 text-sm font-semibold text-accent-ink transition-colors hover:bg-amber-bright active:scale-[0.98] disabled:opacity-50 whitespace-nowrap cursor-pointer"
         >
           <Save className="h-4 w-4" aria-hidden="true" />
           {saving ? 'Saving...' : isEditing ? 'Save Changes' : 'Save Routine'}

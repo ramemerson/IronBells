@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Copy, Edit3, Play, Plus, Search, Trash2 } from 'lucide-react';
+import { Copy, Edit3, LayoutGrid, List, Play, Plus, Search, Trash2 } from 'lucide-react';
 import {
   Workout,
   WorkoutSession,
@@ -7,11 +7,14 @@ import {
   estimateWorkoutSeconds,
   formatDurationShort,
 } from '../domain/types';
+import type { RoutinesViewMode } from '../hooks/useThemePreferences';
 
 interface RoutinesViewProps {
   workouts: Workout[];
   sessions: WorkoutSession[];
   loading: boolean;
+  viewMode: RoutinesViewMode;
+  onChangeViewMode: (mode: RoutinesViewMode) => void;
   onStartWorkout: (workout: Workout) => void;
   onCreateNew: () => void;
   onEditWorkout: (workout: Workout) => void;
@@ -24,6 +27,8 @@ export function RoutinesView({
   workouts,
   sessions,
   loading,
+  viewMode,
+  onChangeViewMode,
   onStartWorkout,
   onCreateNew,
   onEditWorkout,
@@ -114,7 +119,7 @@ export function RoutinesView({
         </div>
       </div>
 
-      {/* Search toolbar when routines exist */}
+      {/* Search toolbar + Grid/List view toggle when routines exist */}
       {workouts.length > 0 && (
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <label className="relative flex-1 max-w-md">
@@ -132,9 +137,44 @@ export function RoutinesView({
             />
           </label>
 
-          <div className="text-xs text-ash font-mono tabular-nums">
-            Showing {filtered.length} of {workouts.length}{' '}
-            {workouts.length === 1 ? 'routine' : 'routines'}
+          <div className="flex items-center justify-between gap-4 sm:justify-end">
+            <div className="text-xs text-ash font-mono tabular-nums whitespace-nowrap">
+              Showing {filtered.length} of {workouts.length}{' '}
+              {workouts.length === 1 ? 'routine' : 'routines'}
+            </div>
+
+            <div
+              role="group"
+              aria-label="Routines view layout"
+              className="inline-flex rounded-sm border border-iron bg-well p-1 shrink-0"
+            >
+              <button
+                type="button"
+                onClick={() => onChangeViewMode('grid')}
+                aria-pressed={viewMode === 'grid'}
+                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-sm px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  viewMode === 'grid'
+                    ? 'bg-amber-crt text-accent-ink'
+                    : 'text-ash hover:text-chalk'
+                }`}
+              >
+                <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
+                Grid
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeViewMode('list')}
+                aria-pressed={viewMode === 'list'}
+                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-sm px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  viewMode === 'list'
+                    ? 'bg-amber-crt text-accent-ink'
+                    : 'text-ash hover:text-chalk'
+                }`}
+              >
+                <List className="h-3.5 w-3.5" aria-hidden="true" />
+                List
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -173,7 +213,7 @@ export function RoutinesView({
               <button
                 type="button"
                 onClick={onCreateNew}
-                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-sm bg-amber-crt px-5 py-2.5 text-sm font-semibold text-canvas transition-colors hover:bg-amber-bright active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-sm bg-amber-crt px-5 py-2.5 text-sm font-semibold text-accent-ink transition-colors hover:bg-amber-bright active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Plus className="h-4 w-4" aria-hidden="true" />
                 New Routine
@@ -199,6 +239,139 @@ export function RoutinesView({
           >
             Clear Filter
           </button>
+        </div>
+      ) : viewMode === 'list' ? (
+        /* Compact List View */
+        <div className="deck-panel rounded-sm divide-y divide-iron">
+          {filtered.map((workout) => {
+            const estSeconds = estimateWorkoutSeconds(workout);
+            const isCircuit = workout.structure === 'circuit';
+            const workExercises = workout.exercises.filter((e) => e.mode !== 'break');
+            const breakSteps = workout.exercises.filter((e) => e.mode === 'break').length;
+            const isConfirmingDelete = confirmDeleteId === workout.id;
+            const isBusy = busyId === workout.id;
+
+            const exercisePreview = workout.exercises
+              .slice(0, 5)
+              .map((ex) => ex.name)
+              .join(' · ');
+
+            return (
+              <article
+                key={workout.id}
+                className="flex flex-col gap-4 p-4 sm:p-5 lg:flex-row lg:items-center lg:justify-between transition-colors hover:bg-elevated/40"
+              >
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                    <h2 className="font-display text-2xl font-bold tracking-tight text-chalk leading-tight">
+                      {workout.title}
+                    </h2>
+                    <div className="flex flex-wrap items-center gap-x-2 text-xs font-mono text-ash tabular-nums">
+                      {isCircuit ? (
+                        <>
+                          <span className="font-semibold text-amber-crt">
+                            Circuit · {workout.roundsCount}{' '}
+                            {workout.roundsCount === 1 ? 'round' : 'rounds'}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                        </>
+                      ) : null}
+                      <span>
+                        {workExercises.length}{' '}
+                        {workExercises.length === 1 ? 'exercise' : 'exercises'}
+                      </span>
+                      {breakSteps > 0 && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="text-sage-ox">
+                            {breakSteps} {breakSteps === 1 ? 'break' : 'breaks'}
+                          </span>
+                        </>
+                      )}
+                      <span aria-hidden="true">·</span>
+                      <span>~{formatDurationShort(estSeconds)}</span>
+                    </div>
+                  </div>
+
+                  {exercisePreview && (
+                    <p className="truncate text-xs text-ash">
+                      {exercisePreview}
+                      {workout.exercises.length > 5
+                        ? ` · +${workout.exercises.length - 5} more`
+                        : ''}
+                    </p>
+                  )}
+                </div>
+
+                {/* Row actions */}
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {isConfirmingDelete ? (
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-semibold text-rust mr-1">Remove?</span>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="min-h-[44px] rounded-sm border border-iron bg-well px-3.5 py-2 text-xs font-semibold text-chalk hover:border-iron-bright whitespace-nowrap cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(workout.id)}
+                        disabled={isBusy}
+                        className="min-h-[44px] rounded-sm bg-rust px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                      >
+                        Confirm Delete
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => onStartWorkout(workout)}
+                        className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-sm bg-amber-crt px-4 py-2 text-sm font-semibold text-accent-ink transition-colors hover:bg-amber-bright active:scale-[0.98] whitespace-nowrap cursor-pointer"
+                      >
+                        <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+                        Start
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => onEditWorkout(workout)}
+                        aria-label={`Edit ${workout.title}`}
+                        title="Edit routine"
+                        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-sm border border-iron bg-well px-3 text-xs font-semibold text-chalk transition-colors hover:border-iron-bright hover:bg-elevated whitespace-nowrap cursor-pointer"
+                      >
+                        <Edit3 className="h-4 w-4" aria-hidden="true" />
+                        <span className="hidden sm:inline">Edit</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleDuplicate(workout)}
+                        disabled={isBusy}
+                        aria-label={`Duplicate ${workout.title}`}
+                        title="Duplicate routine"
+                        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-sm border border-iron bg-well text-ash transition-colors hover:border-iron-bright hover:text-chalk disabled:opacity-50 cursor-pointer"
+                      >
+                        <Copy className="h-4 w-4" aria-hidden="true" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(workout.id)}
+                        aria-label={`Delete ${workout.title}`}
+                        title="Delete routine"
+                        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-sm border border-iron bg-well text-ash transition-colors hover:border-rust hover:text-rust cursor-pointer"
+                      >
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    </>
+                  )}
+                </div>
+              </article>
+            );
+          })}
         </div>
       ) : (
         /* Routines Grid */
@@ -357,7 +530,7 @@ export function RoutinesView({
                           type="button"
                           onClick={() => handleDelete(workout.id)}
                           disabled={isBusy}
-                          className="min-h-[44px] rounded-sm bg-rust px-3.5 py-2 text-xs font-semibold text-chalk hover:opacity-90 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                          className="min-h-[44px] rounded-sm bg-rust px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50 whitespace-nowrap cursor-pointer"
                         >
                           Confirm Delete
                         </button>
@@ -368,7 +541,7 @@ export function RoutinesView({
                       <button
                         type="button"
                         onClick={() => onStartWorkout(workout)}
-                        className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-sm bg-amber-crt px-4 py-2.5 text-sm font-semibold text-canvas transition-colors hover:bg-amber-bright active:scale-[0.98] whitespace-nowrap cursor-pointer"
+                        className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-sm bg-amber-crt px-4 py-2.5 text-sm font-semibold text-accent-ink transition-colors hover:bg-amber-bright active:scale-[0.98] whitespace-nowrap cursor-pointer"
                       >
                         <Play className="h-4 w-4 fill-current" aria-hidden="true" />
                         Start Workout

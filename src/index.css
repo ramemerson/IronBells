@@ -1,22 +1,55 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   --font-display: "Barlow Condensed", system-ui, sans-serif;
   --font-sans: "Public Sans", system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
 
-  --color-canvas: #111312;
-  --color-surface: #1A1D1B;
-  --color-well: #141716;
-  --color-elevated: #212623;
-  --color-iron: #2D3330;
-  --color-iron-bright: #434C47;
-  --color-chalk: #ECE8DF;
-  --color-ash: #939B94;
+  --color-canvas: #000000;
+  --color-surface: #0D0E0E;
+  --color-well: #060707;
+  --color-elevated: #171918;
+  --color-iron: #242726;
+  --color-iron-bright: #3B403E;
+  --color-chalk: #F0ECE4;
+  --color-ash: #8E9590;
   --color-amber-crt: #E59B2C;
   --color-amber-bright: #F0AE44;
-  --color-sage-ox: #63A878;
-  --color-rust: #C94A34;
+  --color-accent-ink: #090909;
+  --color-sage-ox: #4FA86F;
+  --color-rust: #D14A34;
+}
+
+:root,
+html.dark {
+  --color-canvas: #000000;
+  --color-surface: #0D0E0E;
+  --color-well: #060707;
+  --color-elevated: #171918;
+  --color-iron: #242726;
+  --color-iron-bright: #3B403E;
+  --color-chalk: #F0ECE4;
+  --color-ash: #8E9590;
+  --color-sage-ox: #4FA86F;
+  --color-rust: #D14A34;
+  --deck-corner: rgba(240, 236, 228, 0.14);
+  color-scheme: dark;
+}
+
+html.light {
+  --color-canvas: #F5F5F3;
+  --color-surface: #FFFFFF;
+  --color-well: #ECECE8;
+  --color-elevated: #E3E3DE;
+  --color-iron: #D4D4CE;
+  --color-iron-bright: #A8A8A0;
+  --color-chalk: #111211;
+  --color-ash: #5A5F5C;
+  --color-sage-ox: #2D7D4E;
+  --color-rust: #C23B26;
+  --deck-corner: rgba(17, 18, 17, 0.16);
+  color-scheme: light;
 }
 
 @layer base {
@@ -24,34 +57,13 @@
     background-color: var(--color-canvas);
     color: var(--color-chalk);
     font-family: var(--font-sans);
-    color-scheme: dark;
   }
 
   body {
     min-height: 100dvh;
     background-color: var(--color-canvas);
-    background-image:
-      radial-gradient(120% 80% at 50% 0%, rgba(229, 155, 44, 0.045) 0%, rgba(17, 19, 18, 0) 62%),
-      repeating-linear-gradient(
-        0deg,
-        rgba(236, 232, 223, 0.015) 0px,
-        rgba(236, 232, 223, 0.015) 1px,
-        transparent 1px,
-        transparent 4px
-      );
+    color: var(--color-chalk);
     letter-spacing: 0.008em;
-  }
-
-  /* Subtle lightweight film-grain grit overlay (pure SVG data URI, zero external requests) */
-  body::before {
-    content: "";
-    position: fixed;
-    inset: 0;
-    pointer-events: none;
-    z-index: 60;
-    opacity: 0.04;
-    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-    background-repeat: repeat;
   }
 
   button,
@@ -94,10 +106,10 @@
   inset: 0;
   pointer-events: none;
   background:
-    linear-gradient(to right, rgba(236, 232, 223, 0.14) 8px, transparent 8px) 0 0 / 100% 1px no-repeat,
-    linear-gradient(to bottom, rgba(236, 232, 223, 0.14) 8px, transparent 8px) 0 0 / 1px 100% no-repeat,
-    linear-gradient(to left, rgba(236, 232, 223, 0.14) 8px, transparent 8px) 100% 100% / 100% 1px no-repeat,
-    linear-gradient(to top, rgba(236, 232, 223, 0.14) 8px, transparent 8px) 100% 100% / 1px 100% no-repeat;
+    linear-gradient(to right, var(--deck-corner) 8px, transparent 8px) 0 0 / 100% 1px no-repeat,
+    linear-gradient(to bottom, var(--deck-corner) 8px, transparent 8px) 0 0 / 1px 100% no-repeat,
+    linear-gradient(to left, var(--deck-corner) 8px, transparent 8px) 100% 100% / 100% 1px no-repeat,
+    linear-gradient(to top, var(--deck-corner) 8px, transparent 8px) 100% 100% / 1px 100% no-repeat;
 }
 
 .deck-well {
