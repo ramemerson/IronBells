@@ -11,7 +11,13 @@ import {
   fileSaveSession,
   fileSaveWorkout,
 } from './fileStore.ts';
-import type { Exercise, ExerciseMode, Workout, WorkoutSession } from '../domain/types.ts';
+import {
+  type Exercise,
+  type Workout,
+  type WorkoutSession,
+  normalizeExerciseMode,
+  normalizeWorkoutStructure,
+} from '../domain/types.ts';
 
 function toIso(value: Date | string): string {
   return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
@@ -120,7 +126,7 @@ export async function listWorkouts(): Promise<Workout[]> {
         list.push({
           id: row.id,
           name: row.name,
-          mode: (row.mode === 'timer' ? 'timer' : 'sets') as ExerciseMode,
+          mode: normalizeExerciseMode(row.mode),
           setsCount: row.setsCount,
           reps: row.reps,
           durationSeconds: row.durationSeconds,
@@ -134,6 +140,9 @@ export async function listWorkouts(): Promise<Workout[]> {
         id: w.id,
         title: w.title,
         description: w.description,
+        structure: normalizeWorkoutStructure(w.structure),
+        roundsCount: w.roundsCount,
+        roundRestSeconds: w.roundRestSeconds,
         exercises: byWorkout.get(w.id) ?? [],
         createdAt: toIso(w.createdAt),
         updatedAt: toIso(w.updatedAt),
@@ -168,10 +177,13 @@ export async function getWorkout(workoutId: string): Promise<Workout | null> {
         id: row.id,
         title: row.title,
         description: row.description,
+        structure: normalizeWorkoutStructure(row.structure),
+        roundsCount: row.roundsCount,
+        roundRestSeconds: row.roundRestSeconds,
         exercises: exRows.map((ex) => ({
           id: ex.id,
           name: ex.name,
-          mode: (ex.mode === 'timer' ? 'timer' : 'sets') as ExerciseMode,
+          mode: normalizeExerciseMode(ex.mode),
           setsCount: ex.setsCount,
           reps: ex.reps,
           durationSeconds: ex.durationSeconds,
@@ -206,6 +218,9 @@ export async function saveWorkout(workout: Workout): Promise<Workout> {
             .set({
               title: workout.title,
               description: workout.description,
+              structure: workout.structure,
+              roundsCount: workout.roundsCount,
+              roundRestSeconds: workout.roundRestSeconds,
               updatedAt: now,
             })
             .where(eq(workouts.id, workout.id));
@@ -216,6 +231,9 @@ export async function saveWorkout(workout: Workout): Promise<Workout> {
             id: workout.id,
             title: workout.title,
             description: workout.description,
+            structure: workout.structure,
+            roundsCount: workout.roundsCount,
+            roundRestSeconds: workout.roundRestSeconds,
             createdAt: now,
             updatedAt: now,
           });
@@ -390,7 +408,14 @@ export async function importBackupData(
           if (validWorkoutIds.has(w.id)) {
             await tx
               .update(workouts)
-              .set({ title: w.title, description: w.description, updatedAt: now })
+              .set({
+                title: w.title,
+                description: w.description,
+                structure: w.structure,
+                roundsCount: w.roundsCount,
+                roundRestSeconds: w.roundRestSeconds,
+                updatedAt: now,
+              })
               .where(eq(workouts.id, w.id));
             await tx.delete(exercises).where(eq(exercises.workoutId, w.id));
           } else {
@@ -398,6 +423,9 @@ export async function importBackupData(
               id: w.id,
               title: w.title,
               description: w.description,
+              structure: w.structure,
+              roundsCount: w.roundsCount,
+              roundRestSeconds: w.roundRestSeconds,
               createdAt: now,
               updatedAt: now,
             });

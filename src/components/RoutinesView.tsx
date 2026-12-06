@@ -86,7 +86,7 @@ export function RoutinesView({
             Workout Routines
           </h1>
           <p className="text-sm text-ash sm:text-base">
-            Build routines with timed intervals or rep-based sets for mobile and desktop training.
+            Build standard sets, repeating circuit rounds, timed intervals, and built-in recovery breaks.
           </p>
         </div>
 
@@ -133,7 +133,8 @@ export function RoutinesView({
           </label>
 
           <div className="text-xs text-ash font-mono tabular-nums">
-            Showing {filtered.length} of {workouts.length} {workouts.length === 1 ? 'routine' : 'routines'}
+            Showing {filtered.length} of {workouts.length}{' '}
+            {workouts.length === 1 ? 'routine' : 'routines'}
           </div>
         </div>
       )}
@@ -204,8 +205,11 @@ export function RoutinesView({
         <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
           {filtered.map((workout) => {
             const estSeconds = estimateWorkoutSeconds(workout);
+            const isCircuit = workout.structure === 'circuit';
+            const workExercises = workout.exercises.filter((e) => e.mode !== 'break');
             const setsExercises = workout.exercises.filter((e) => e.mode === 'sets').length;
             const timerExercises = workout.exercises.filter((e) => e.mode === 'timer').length;
+            const breakSteps = workout.exercises.filter((e) => e.mode === 'break').length;
             const isConfirmingDelete = confirmDeleteId === workout.id;
             const isBusy = busyId === workout.id;
 
@@ -221,20 +225,60 @@ export function RoutinesView({
                       {workout.title}
                     </h2>
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ash font-mono tabular-nums">
-                      <span>
-                        {workout.exercises.length}{' '}
-                        {workout.exercises.length === 1 ? 'exercise' : 'exercises'}
-                      </span>
-                      {setsExercises > 0 && (
+                      {isCircuit ? (
                         <>
+                          <span className="font-semibold text-amber-crt">
+                            Circuit · {workout.roundsCount}{' '}
+                            {workout.roundsCount === 1 ? 'round' : 'rounds'}
+                          </span>
                           <span aria-hidden="true">·</span>
-                          <span>{setsExercises} sets</span>
+                          <span>
+                            {workExercises.length}{' '}
+                            {workExercises.length === 1 ? 'exercise' : 'exercises'}
+                          </span>
+                          {workout.roundRestSeconds > 0 && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>{formatDurationShort(workout.roundRestSeconds)} round break</span>
+                            </>
+                          )}
+                          {breakSteps > 0 && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-sage-ox">
+                                {breakSteps} {breakSteps === 1 ? 'break' : 'breaks'}
+                              </span>
+                            </>
+                          )}
                         </>
-                      )}
-                      {timerExercises > 0 && (
+                      ) : (
                         <>
-                          <span aria-hidden="true">·</span>
-                          <span>{timerExercises} {timerExercises === 1 ? 'timer' : 'timers'}</span>
+                          <span>
+                            {workExercises.length}{' '}
+                            {workExercises.length === 1 ? 'exercise' : 'exercises'}
+                          </span>
+                          {setsExercises > 0 && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>{setsExercises} sets</span>
+                            </>
+                          )}
+                          {timerExercises > 0 && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>
+                                {timerExercises} {timerExercises === 1 ? 'timer' : 'timers'}
+                              </span>
+                            </>
+                          )}
+                          {breakSteps > 0 && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-sage-ox">
+                                {breakSteps} {breakSteps === 1 ? 'break' : 'breaks'}
+                              </span>
+                            </>
+                          )}
                         </>
                       )}
                       <span aria-hidden="true">·</span>
@@ -252,24 +296,43 @@ export function RoutinesView({
                         key={ex.id}
                         className="flex items-baseline justify-between gap-4 py-2 text-sm"
                       >
-                        <span className="truncate text-chalk/90">
+                        <span
+                          className={`truncate ${
+                            ex.mode === 'break' ? 'text-sage-ox' : 'text-chalk/90'
+                          }`}
+                        >
                           <span className="mr-2 font-mono text-xs text-ash tabular-nums">
                             {String(idx + 1).padStart(2, '0')}
                           </span>
                           {ex.name}
                         </span>
                         <span className="shrink-0 font-mono text-xs text-ash tabular-nums">
-                          {ex.mode === 'timer'
-                            ? `${ex.setsCount} × ${formatDurationShort(ex.durationSeconds)}`
-                            : `${ex.setsCount} × ${ex.reps} reps`}
-                          {ex.restSeconds > 0 ? ` / ${ex.restSeconds}s rest` : ''}
+                          {ex.mode === 'break' ? (
+                            <span className="text-sage-ox">
+                              Break · {formatDurationShort(ex.durationSeconds)}
+                            </span>
+                          ) : isCircuit ? (
+                            <>
+                              {ex.mode === 'timer'
+                                ? formatDurationShort(ex.durationSeconds)
+                                : `${ex.reps} ${ex.reps === 1 ? 'rep' : 'reps'}`}
+                              {ex.restSeconds > 0 ? ` / ${ex.restSeconds}s break` : ''}
+                            </>
+                          ) : (
+                            <>
+                              {ex.mode === 'timer'
+                                ? `${ex.setsCount} × ${formatDurationShort(ex.durationSeconds)}`
+                                : `${ex.setsCount} × ${ex.reps} reps`}
+                              {ex.restSeconds > 0 ? ` / ${ex.restSeconds}s rest` : ''}
+                            </>
+                          )}
                         </span>
                       </li>
                     ))}
                     {workout.exercises.length > 4 && (
                       <li className="py-2 text-xs text-ash font-mono">
                         +{workout.exercises.length - 4} more{' '}
-                        {workout.exercises.length - 4 === 1 ? 'exercise' : 'exercises'}
+                        {workout.exercises.length - 4 === 1 ? 'step' : 'steps'}
                       </li>
                     )}
                   </ul>

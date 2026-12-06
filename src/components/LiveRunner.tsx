@@ -5,9 +5,11 @@ import {
   ChevronLeft,
   ChevronRight,
   Flag,
+  Hourglass,
   Pause,
   Play,
   Plus,
+  Repeat,
   RotateCcw,
   SkipForward,
   Volume2,
@@ -45,6 +47,7 @@ interface PendingTransition {
   roundIndex: number;
   autoStartTimer: boolean;
   label: string;
+  isRoundRest?: boolean;
 }
 
 function CircularGauge({
@@ -120,23 +123,38 @@ function CircularGauge({
 }
 
 export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerProps) {
+  const isCircuit = workout.structure === 'circuit';
+  const totalRounds = isCircuit ? Math.max(1, workout.roundsCount || 1) : 1;
+
   const [phase, setPhase] = useState<RunnerPhase>('active');
   const [exerciseIdx, setExerciseIdx] = useState(0);
-  const [activeRoundIdx, setActiveRoundIdx] = useState(0); // Used for timer exercises
+  // In circuit mode: current circuit round (0..totalRounds-1).
+  // In standard mode: current timer round (0..currentExercise.setsCount-1).
+  const [activeRoundIdx, setActiveRoundIdx] = useState(0);
 
-  // Map of exerciseId -> boolean[] of completed sets/rounds
+  // Standard mode completion map: exerciseId -> boolean[]
   const [completedMap, setCompletedMap] = useState<Record<string, boolean[]>>(() => {
     const map: Record<string, boolean[]> = {};
     for (const ex of workout.exercises) {
-      map[ex.id] = Array.from({ length: Math.max(1, ex.setsCount) }, () => false);
+      map[ex.id] = Array.from(
+        { length: ex.mode === 'break' ? 1 : Math.max(1, ex.setsCount) },
+        () => false
+      );
     }
     return map;
   });
 
-  // Drift-free countdown clock state (shared between work timer and rest timer)
+  // Circuit mode completion grid: [roundIdx][exerciseIdx] -> boolean
+  const [circuitCompleted, setCircuitCompleted] = useState<boolean[][]>(() =>
+    Array.from({ length: totalRounds }, () =>
+      Array.from({ length: workout.exercises.length }, () => false)
+    )
+  );
+
+  // Drift-free countdown clock state (shared across timer work, standalone break, and rest intervals)
   const firstExercise = workout.exercises[0];
   const initialWorkMs =
-    firstExercise && firstExercise.mode === 'timer'
+    firstExercise && (firstExercise.mode === 'timer' || firstExercise.mode === 'break')
       ? firstExercise.durationSeconds * 1000
       : 0;
 
@@ -161,17 +179,56 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
   useWakeLock(phase !== 'completed');
 
   const currentExercise: Exercise | undefined = workout.exercises[exerciseIdx];
-  const currentSetFlags = currentExercise
-    ? completedMap[currentExercise.id] ?? []
-    : [];
+  const currentSetFlags = currentExercise ? completedMap[currentExercise.id] ?? [] : [];
+  const isCurrentCircuitStepDone =
+    isCircuit && Boolean(circuitCompleted[activeRoundIdx]?.[exerciseIdx]);
 
-  // Overall progress counts
+  // Overall progress counts (excluding standalone breaks from work totals)
   const progressTotals = useMemo(() => {
+    const workIndices = workout.exercises
+      .map((ex, i) => (ex.mode !== 'break' ? i : -1))
+      .filter((i) => i >= 0);
+
+    if (isCircuit) {
+      const totalSets = totalRounds * workIndices.length;
+      let doneSets = 0;
+      let completedRounds = 0;
+
+      for (let r = 0; r < totalRounds; r++) {
+        let roundAllDone = workIndices.length > 0;
+        for (const i of workIndices) {
+          if (circuitCompleted[r]?.[i]) {
+            doneSets += 1;
+          } else {
+            roundAllDone = false;
+          }
+        }
+        if (roundAllDone) completedRounds += 1;
+      }
+
+      let doneExercises = 0;
+      for (const i of workIndices) {
+        const allRoundsDone = Array.from({ length: totalRounds }).every((_, r) =>
+          Boolean(circuitCompleted[r]?.[i])
+        );
+        if (allRoundsDone) doneExercises += 1;
+      }
+
+      return {
+        totalSets,
+        doneSets,
+        totalWorkExercises: workIndices.length,
+        doneExercises,
+        completedRounds,
+      };
+    }
+
     let totalSets = 0;
     let doneSets = 0;
     let doneExercises = 0;
 
-    for (const ex of workout.exercises) {
+    for (const i of workIndices) {
+      const ex = workout.exercises[i];
       const flags = completedMap[ex.id] ?? [];
       totalSets += flags.length;
       const completedInEx = flags.filter(Boolean).length;
@@ -181,8 +238,53 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
       }
     }
 
-    return { totalSets, doneSets, doneExercises };
-  }, [workout.exercises, completedMap]);
+    return {
+      totalSets,
+      doneSets,
+      totalWorkExercises: workIndices.length,
+      doneExercises,
+      completedRounds: 0,
+    };
+  }, [workout.exercises, completedMap, circuitCompleted, isCircuit, totalRounds]);
+
+  // Compute human-readable "Up next" preview for active circuit step or standalone break
+  const upNextDescription = useMemo(() => {
+    if (isCircuit) {
+      if (exerciseIdx + 1 < workout.exercises.length) {
+        const nextEx = workout.exercises[exerciseIdx + 1];
+        if (nextEx.mode === 'break') {
+          return `${nextEx.name} (${formatDurationShort(nextEx.durationSeconds)})`;
+        }
+        const detail =
+          nextEx.mode === 'timer'
+            ? formatDurationShort(nextEx.durationSeconds)
+            : `${nextEx.reps} ${nextEx.reps === 1 ? 'rep' : 'reps'}`;
+        return `${nextEx.name} · ${detail}`;
+      }
+      if (activeRoundIdx + 1 < totalRounds) {
+        const firstEx = workout.exercises[0];
+        if (workout.roundRestSeconds > 0 && currentExercise?.mode !== 'break') {
+          return `${formatDurationShort(workout.roundRestSeconds)} round break → Round ${activeRoundIdx + 2}`;
+        }
+        return `Round ${activeRoundIdx + 2} · ${firstEx?.name ?? 'Start'}`;
+      }
+      return 'Finish workout';
+    }
+
+    if (exerciseIdx + 1 < workout.exercises.length) {
+      const nextEx = workout.exercises[exerciseIdx + 1];
+      return nextEx.name;
+    }
+    return 'Finish workout';
+  }, [
+    isCircuit,
+    exerciseIdx,
+    activeRoundIdx,
+    totalRounds,
+    workout.exercises,
+    workout.roundRestSeconds,
+    currentExercise?.mode,
+  ]);
 
   // Update elapsed workout clock every 500ms while active/resting
   useEffect(() => {
@@ -203,12 +305,15 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
       setPendingNext(null);
       lastBeepSecondRef.current = null;
 
-      if (ex.mode === 'timer') {
+      if (ex.mode === 'timer' || ex.mode === 'break') {
         const ms = ex.durationSeconds * 1000;
         setTimerTotalMs(ms);
         setTimerRemainingMs(ms);
         if (autoStart) {
           setTimerEndAt(Date.now() + ms);
+          if (ex.mode === 'break') {
+            playRestStart(muted);
+          }
         } else {
           setTimerEndAt(null);
         }
@@ -218,7 +323,7 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
         setTimerEndAt(null);
       }
     },
-    [workout.exercises]
+    [workout.exercises, muted]
   );
 
   const startRest = useCallback(
@@ -251,21 +356,122 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
     playWorkoutComplete(muted);
   }, [muted]);
 
-  // Determine what follows after completing a specific round/set of currentExercise
-  const resolveAfterSetComplete = useCallback(
+  // Determine what follows after completing a step in CIRCUIT mode
+  const resolveAfterCircuitStepComplete = useCallback(
+    (roundIdx: number, exIdx: number) => {
+      const ex = workout.exercises[exIdx];
+      if (!ex) return;
+
+      const nextExIdx = exIdx + 1;
+      if (nextExIdx < workout.exercises.length) {
+        const nextEx = workout.exercises[nextExIdx];
+
+        if (ex.mode === 'break') {
+          playWorkStart(muted);
+          loadExercise(nextExIdx, roundIdx, nextEx.mode === 'break' || nextEx.mode === 'timer');
+          return;
+        }
+
+        if (nextEx.mode === 'break') {
+          // Enter standalone break directly without double-resting
+          loadExercise(nextExIdx, roundIdx, true);
+          return;
+        }
+
+        if (ex.restSeconds > 0) {
+          startRest(ex.restSeconds, {
+            exerciseIndex: nextExIdx,
+            roundIndex: roundIdx,
+            autoStartTimer: nextEx.mode === 'timer',
+            label: `Round ${roundIdx + 1} · ${nextEx.name}`,
+          });
+          return;
+        }
+
+        // Back-to-back immediate transition
+        loadExercise(
+          nextExIdx,
+          roundIdx,
+          ex.mode === 'timer' && nextEx.mode === 'timer'
+        );
+        return;
+      }
+
+      // Finished last step in this round — check if more rounds remain
+      const nextRoundIdx = roundIdx + 1;
+      if (nextRoundIdx < totalRounds) {
+        const firstEx = workout.exercises[0];
+        if (!firstEx) {
+          finishWorkoutNow();
+          return;
+        }
+
+        if (ex.mode === 'break') {
+          playWorkStart(muted);
+          loadExercise(0, nextRoundIdx, firstEx.mode === 'break');
+          return;
+        }
+
+        if (firstEx.mode === 'break') {
+          loadExercise(0, nextRoundIdx, true);
+          return;
+        }
+
+        if (workout.roundRestSeconds > 0) {
+          startRest(workout.roundRestSeconds, {
+            exerciseIndex: 0,
+            roundIndex: nextRoundIdx,
+            autoStartTimer: firstEx.mode === 'timer',
+            label: `Round ${nextRoundIdx + 1} of ${totalRounds} · ${firstEx.name}`,
+            isRoundRest: true,
+          });
+          return;
+        }
+
+        loadExercise(0, nextRoundIdx, ex.mode === 'timer' && firstEx.mode === 'timer');
+        return;
+      }
+
+      finishWorkoutNow();
+    },
+    [
+      workout.exercises,
+      workout.roundRestSeconds,
+      totalRounds,
+      muted,
+      loadExercise,
+      startRest,
+      finishWorkoutNow,
+    ]
+  );
+
+  // Determine what follows after completing a set/round/break in STANDARD mode
+  const resolveAfterStandardComplete = useCallback(
     (exIndex: number, updatedFlags: boolean[], finishedRoundIdx?: number) => {
       const ex = workout.exercises[exIndex];
       if (!ex) return;
 
+      if (ex.mode === 'break') {
+        const nextExIndex = exIndex + 1;
+        if (nextExIndex < workout.exercises.length) {
+          const nextEx = workout.exercises[nextExIndex];
+          playWorkStart(muted);
+          loadExercise(nextExIndex, 0, nextEx.mode === 'break');
+        } else {
+          finishWorkoutNow();
+        }
+        return;
+      }
+
       const allDoneInEx = updatedFlags.every(Boolean);
 
       if (!allDoneInEx) {
-        // More sets/rounds left in this exercise
         const nextRound =
           typeof finishedRoundIdx === 'number'
             ? updatedFlags.findIndex((done, i) => !done && i > finishedRoundIdx)
             : updatedFlags.findIndex((done) => !done);
-        const targetRound = nextRound >= 0 ? nextRound : updatedFlags.findIndex((done) => !done);
+        const targetRound =
+          nextRound >= 0 ? nextRound : updatedFlags.findIndex((done) => !done);
 
         startRest(ex.restSeconds, {
           exerciseIndex: exIndex,
@@ -276,23 +482,59 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
         return;
       }
 
-      // Exercise is complete — check if another exercise remains
       const nextExIndex = exIndex + 1;
       if (nextExIndex < workout.exercises.length) {
         const nextEx = workout.exercises[nextExIndex];
-        startRest(ex.restSeconds, {
-          exerciseIndex: nextExIndex,
-          roundIndex: 0,
-          autoStartTimer: false,
-          label: `Next Exercise: ${nextEx.name}`,
-        });
+        if (nextEx.mode === 'break') {
+          loadExercise(nextExIndex, 0, true);
+        } else {
+          startRest(ex.restSeconds, {
+            exerciseIndex: nextExIndex,
+            roundIndex: 0,
+            autoStartTimer: false,
+            label: `Next Exercise: ${nextEx.name}`,
+          });
+        }
       } else {
-        // All sets of the final exercise completed!
         finishWorkoutNow();
       }
     },
-    [workout.exercises, startRest, finishWorkoutNow]
+    [workout.exercises, muted, loadExercise, startRest, finishWorkoutNow]
   );
+
+  // Mark current step complete (used by timer/break auto-zero and manual complete buttons)
+  const completeActiveTimedStep = useCallback(() => {
+    if (!currentExercise) return;
+
+    if (isCircuit) {
+      setCircuitCompleted((prev) =>
+        prev.map((row, r) =>
+          r === activeRoundIdx
+            ? row.map((flag, i) => (i === exerciseIdx ? true : flag))
+            : row
+        )
+      );
+      resolveAfterCircuitStepComplete(activeRoundIdx, exerciseIdx);
+      return;
+    }
+
+    const prevFlags = completedMap[currentExercise.id] ?? [];
+    const targetIdx = currentExercise.mode === 'break' ? 0 : activeRoundIdx;
+    const nextFlags = prevFlags.map((flag, idx) => (idx === targetIdx ? true : flag));
+    setCompletedMap((prev) => ({
+      ...prev,
+      [currentExercise.id]: nextFlags,
+    }));
+    resolveAfterStandardComplete(exerciseIdx, nextFlags, targetIdx);
+  }, [
+    currentExercise,
+    isCircuit,
+    activeRoundIdx,
+    exerciseIdx,
+    completedMap,
+    resolveAfterCircuitStepComplete,
+    resolveAfterStandardComplete,
+  ]);
 
   // Drift-free countdown tick loop (100ms resolution)
   useEffect(() => {
@@ -323,17 +565,12 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
           } else {
             setPhase('active');
           }
-        } else if (phase === 'active' && currentExercise && currentExercise.mode === 'timer') {
-          // Mark current timer round complete
-          const prevFlags = completedMap[currentExercise.id] ?? [];
-          const nextFlags = prevFlags.map((flag, idx) =>
-            idx === activeRoundIdx ? true : flag
-          );
-          setCompletedMap((prev) => ({
-            ...prev,
-            [currentExercise.id]: nextFlags,
-          }));
-          resolveAfterSetComplete(exerciseIdx, nextFlags, activeRoundIdx);
+        } else if (
+          phase === 'active' &&
+          currentExercise &&
+          (currentExercise.mode === 'timer' || currentExercise.mode === 'break')
+        ) {
+          completeActiveTimedStep();
         }
       }
     };
@@ -348,13 +585,10 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
     pendingNext,
     loadExercise,
     currentExercise,
-    completedMap,
-    activeRoundIdx,
-    exerciseIdx,
-    resolveAfterSetComplete,
+    completeActiveTimedStep,
   ]);
 
-  // Handlers for Sets mode
+  // Handlers for Standard Sets mode
   const handleToggleSet = (setIndex: number) => {
     if (!currentExercise) return;
     unlockAudio();
@@ -369,7 +603,7 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
 
     if (!wasDone) {
       playSetCheck(muted);
-      resolveAfterSetComplete(exerciseIdx, nextFlags, setIndex);
+      resolveAfterStandardComplete(exerciseIdx, nextFlags, setIndex);
     }
   };
 
@@ -385,32 +619,67 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
     }
   };
 
-  // Handlers for Timer mode & Rest mode
+  // Handlers for Circuit Sets step
+  const handleCompleteCircuitStep = () => {
+    if (!currentExercise) return;
+    unlockAudio();
+    setCircuitCompleted((prev) =>
+      prev.map((row, r) =>
+        r === activeRoundIdx
+          ? row.map((flag, i) => (i === exerciseIdx ? true : flag))
+          : row
+      )
+    );
+    playSetCheck(muted);
+    resolveAfterCircuitStepComplete(activeRoundIdx, exerciseIdx);
+  };
+
+  const handleToggleCircuitStepDone = () => {
+    if (!currentExercise) return;
+    unlockAudio();
+    const wasDone = Boolean(circuitCompleted[activeRoundIdx]?.[exerciseIdx]);
+    setCircuitCompleted((prev) =>
+      prev.map((row, r) =>
+        r === activeRoundIdx
+          ? row.map((flag, i) => (i === exerciseIdx ? !wasDone : flag))
+          : row
+      )
+    );
+    if (!wasDone) {
+      playSetCheck(muted);
+    }
+  };
+
+  // Handlers for Timer mode, Break mode, and Rest phase
   const handleToggleTimerRun = () => {
     unlockAudio();
     if (timerEndAt !== null) {
-      // Pause
       const remaining = Math.max(0, timerEndAt - Date.now());
       setTimerRemainingMs(remaining);
       setTimerEndAt(null);
     } else {
-      // Start or resume
       const ms =
         timerRemainingMs > 0
           ? timerRemainingMs
-          : currentExercise && currentExercise.mode === 'timer'
+          : currentExercise && (currentExercise.mode === 'timer' || currentExercise.mode === 'break')
             ? currentExercise.durationSeconds * 1000
             : 30000;
       if (timerTotalMs <= 0) setTimerTotalMs(ms);
       setTimerEndAt(Date.now() + ms);
       if (phase === 'active' && ms === timerTotalMs) {
-        playWorkStart(muted);
+        if (currentExercise?.mode === 'break') {
+          playRestStart(muted);
+        } else {
+          playWorkStart(muted);
+        }
       }
     }
   };
 
   const handleResetTimer = () => {
-    if (!currentExercise || currentExercise.mode !== 'timer') return;
+    if (!currentExercise || (currentExercise.mode !== 'timer' && currentExercise.mode !== 'break')) {
+      return;
+    }
     const ms = currentExercise.durationSeconds * 1000;
     setTimerEndAt(null);
     setTimerTotalMs(ms);
@@ -418,18 +687,15 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
     lastBeepSecondRef.current = null;
   };
 
-  const handleCompleteTimerRoundManually = () => {
-    if (!currentExercise || currentExercise.mode !== 'timer') return;
+  const handleCompleteTimerManually = () => {
+    if (!currentExercise) return;
     unlockAudio();
     setTimerEndAt(null);
-    const prevFlags = completedMap[currentExercise.id] ?? [];
-    const nextFlags = prevFlags.map((flag, i) => (i === activeRoundIdx ? true : flag));
-    setCompletedMap((prev) => ({
-      ...prev,
-      [currentExercise.id]: nextFlags,
-    }));
-    playSetCheck(muted);
-    resolveAfterSetComplete(exerciseIdx, nextFlags, activeRoundIdx);
+    lastBeepSecondRef.current = null;
+    if (currentExercise.mode === 'timer') {
+      playSetCheck(muted);
+    }
+    completeActiveTimedStep();
   };
 
   const handleAddRestSeconds = (deltaSeconds: number) => {
@@ -454,6 +720,44 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
       );
     } else {
       setPhase('active');
+    }
+  };
+
+  // Manual step navigation (Prev / Next)
+  const canGoPrev = isCircuit ? activeRoundIdx > 0 || exerciseIdx > 0 : exerciseIdx > 0;
+  const hasNextManual = isCircuit
+    ? exerciseIdx < workout.exercises.length - 1 || activeRoundIdx < totalRounds - 1
+    : exerciseIdx < workout.exercises.length - 1;
+
+  const handleManualPrev = () => {
+    if (isCircuit) {
+      if (exerciseIdx > 0) {
+        loadExercise(exerciseIdx - 1, activeRoundIdx, false);
+      } else if (activeRoundIdx > 0) {
+        loadExercise(workout.exercises.length - 1, activeRoundIdx - 1, false);
+      }
+      return;
+    }
+    if (exerciseIdx > 0) {
+      loadExercise(exerciseIdx - 1, 0, false);
+    }
+  };
+
+  const handleManualNext = () => {
+    if (isCircuit) {
+      if (exerciseIdx < workout.exercises.length - 1) {
+        loadExercise(exerciseIdx + 1, activeRoundIdx, false);
+      } else if (activeRoundIdx < totalRounds - 1) {
+        loadExercise(0, activeRoundIdx + 1, false);
+      } else {
+        finishWorkoutNow();
+      }
+      return;
+    }
+    if (exerciseIdx < workout.exercises.length - 1) {
+      loadExercise(exerciseIdx + 1, 0, false);
+    } else {
+      finishWorkoutNow();
     }
   };
 
@@ -489,7 +793,7 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
               {workout.title}
             </h1>
             <p className="text-sm text-ash">
-              Save this workout to your on-device session log to track your active time and streak.
+              Save this workout to your session log to track your active time and streak.
             </p>
           </div>
 
@@ -503,15 +807,21 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
             </div>
             <div>
               <div className="font-mono text-2xl font-semibold text-chalk tabular-nums sm:text-3xl">
-                {progressTotals.doneExercises}/{workout.exercises.length}
+                {isCircuit
+                  ? `${progressTotals.completedRounds}/${totalRounds}`
+                  : `${progressTotals.doneExercises}/${progressTotals.totalWorkExercises}`}
               </div>
-              <div className="text-xs text-ash mt-1">Exercises done</div>
+              <div className="text-xs text-ash mt-1">
+                {isCircuit ? 'Rounds finished' : 'Exercises done'}
+              </div>
             </div>
             <div>
               <div className="font-mono text-2xl font-semibold text-chalk tabular-nums sm:text-3xl">
                 {progressTotals.doneSets}/{progressTotals.totalSets}
               </div>
-              <div className="text-xs text-ash mt-1">Sets & rounds</div>
+              <div className="text-xs text-ash mt-1">
+                {isCircuit ? 'Circuit steps' : 'Sets & rounds'}
+              </div>
             </div>
           </div>
 
@@ -563,13 +873,31 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
             {workout.title}
           </h1>
           <div className="flex flex-wrap items-center gap-x-2 text-xs font-mono text-ash tabular-nums">
-            <span>
-              Exercise {exerciseIdx + 1} of {workout.exercises.length}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>
-              {progressTotals.doneSets}/{progressTotals.totalSets} sets done
-            </span>
+            {isCircuit ? (
+              <>
+                <span className="font-semibold text-amber-crt">
+                  Round {activeRoundIdx + 1} of {totalRounds}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  Step {exerciseIdx + 1} of {workout.exercises.length}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  {progressTotals.doneSets}/{progressTotals.totalSets} done
+                </span>
+              </>
+            ) : (
+              <>
+                <span>
+                  Step {exerciseIdx + 1} of {workout.exercises.length}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  {progressTotals.doneSets}/{progressTotals.totalSets} sets done
+                </span>
+              </>
+            )}
             <span aria-hidden="true">·</span>
             <span>Elapsed {formatClock(elapsedSeconds)}</span>
           </div>
@@ -649,16 +977,20 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
 
       {/* Main 2-column desktop split: Primary active console (left) + Queue (right) */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
-        {/* Focal Anchor: Active Exercise or Rest Console */}
+        {/* Focal Anchor: Active Exercise, Standalone Break, or Rest Console */}
         <div className="deck-panel rounded-sm p-5 sm:p-7 space-y-6 lg:col-span-8">
           {phase === 'rest' ? (
-            /* REST PHASE CONSOLE */
+            /* REST PHASE CONSOLE (between sets, between circuit exercises, or between circuit rounds) */
             <div className="space-y-6">
               <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-iron pb-4">
                 <div>
-                  <div className="text-xs font-semibold text-amber-crt">Rest Interval</div>
+                  <div className="text-xs font-semibold text-sage-ox">
+                    {pendingNext?.isRoundRest ? 'Between-Round Break' : 'Rest Interval'}
+                  </div>
                   <h2 className="font-display text-3xl font-bold text-chalk sm:text-4xl">
-                    Recover & Reset
+                    {pendingNext?.isRoundRest
+                      ? `Round ${activeRoundIdx + 1} Complete`
+                      : 'Recover & Reset'}
                   </h2>
                 </div>
                 {pendingNext && (
@@ -672,7 +1004,7 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
                 progress={gaugeProgress}
                 timeText={formatClock(timerRemainingMs / 1000)}
                 caption={isRunning ? 'Resting' : 'Paused'}
-                accent="amber"
+                accent="sage"
               />
 
               {/* Thumb-zone rest controls */}
@@ -708,26 +1040,51 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
                   className="inline-flex min-h-[52px] items-center justify-center gap-1.5 rounded-sm bg-amber-crt px-3 text-sm font-semibold text-canvas transition-colors hover:bg-amber-bright active:scale-[0.98] whitespace-nowrap cursor-pointer"
                 >
                   <SkipForward className="h-4 w-4" aria-hidden="true" />
-                  Skip Rest
+                  Skip Break
                 </button>
               </div>
             </div>
           ) : currentExercise ? (
-            /* ACTIVE EXERCISE CONSOLE */
+            /* ACTIVE STEP CONSOLE */
             <div className="space-y-6">
-              {/* Exercise header */}
+              {/* Step header */}
               <div className="space-y-2 border-b border-iron pb-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-mono text-amber-crt tabular-nums">
-                    {currentExercise.mode === 'timer'
-                      ? `Timed Interval · Round ${Math.min(activeRoundIdx + 1, currentExercise.setsCount)} of ${currentExercise.setsCount}`
-                      : `Sets & Reps · ${currentSetFlags.filter(Boolean).length} of ${currentExercise.setsCount} completed`}
+                  <span
+                    className={`inline-flex items-center gap-1.5 text-xs font-mono tabular-nums ${
+                      currentExercise.mode === 'break' ? 'text-sage-ox' : 'text-amber-crt'
+                    }`}
+                  >
+                    {currentExercise.mode === 'break' ? (
+                      <>
+                        <Hourglass className="h-3.5 w-3.5" aria-hidden="true" />
+                        {isCircuit
+                          ? `Timed Break · Round ${activeRoundIdx + 1} of ${totalRounds}`
+                          : 'Timed Break'}
+                      </>
+                    ) : isCircuit ? (
+                      <>
+                        <Repeat className="h-3.5 w-3.5" aria-hidden="true" />
+                        Round {activeRoundIdx + 1} of {totalRounds} · Step {exerciseIdx + 1} of{' '}
+                        {workout.exercises.length}
+                      </>
+                    ) : currentExercise.mode === 'timer' ? (
+                      `Timed Interval · Round ${Math.min(activeRoundIdx + 1, currentExercise.setsCount)} of ${currentExercise.setsCount}`
+                    ) : (
+                      `Sets & Reps · ${currentSetFlags.filter(Boolean).length} of ${currentExercise.setsCount} completed`
+                    )}
                   </span>
-                  {currentExercise.restSeconds > 0 && (
-                    <span className="text-xs font-mono text-ash tabular-nums">
-                      Rest: {formatDurationShort(currentExercise.restSeconds)}
+
+                  {currentExercise.mode === 'break' ? (
+                    <span className="text-xs font-mono text-ash">
+                      Up next: <span className="text-chalk">{upNextDescription}</span>
                     </span>
-                  )}
+                  ) : currentExercise.restSeconds > 0 ? (
+                    <span className="text-xs font-mono text-ash tabular-nums">
+                      {isCircuit ? 'Break after' : 'Rest'}:{' '}
+                      {formatDurationShort(currentExercise.restSeconds)}
+                    </span>
+                  ) : null}
                 </div>
 
                 <h2 className="font-display text-3xl font-bold tracking-tight text-chalk sm:text-4xl">
@@ -739,8 +1096,62 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
                 )}
               </div>
 
-              {currentExercise.mode === 'timer' ? (
-                /* TIMER EXERCISE BODY */
+              {currentExercise.mode === 'break' ? (
+                /* STANDALONE TIMED BREAK BODY */
+                <div className="space-y-6">
+                  <CircularGauge
+                    progress={gaugeProgress}
+                    timeText={formatClock(timerRemainingMs / 1000)}
+                    caption={
+                      isRunning
+                        ? 'Break timer running'
+                        : timerRemainingMs === timerTotalMs
+                          ? 'Ready to start break'
+                          : 'Paused'
+                    }
+                    accent="sage"
+                  />
+
+                  <div className="grid grid-cols-3 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => handleAddRestSeconds(15)}
+                      className="inline-flex min-h-[54px] items-center justify-center gap-1.5 rounded-sm border border-iron bg-well px-3 text-sm font-semibold text-chalk transition-colors hover:border-iron-bright active:scale-[0.98] whitespace-nowrap cursor-pointer"
+                    >
+                      <Plus className="h-4 w-4 text-sage-ox" aria-hidden="true" />
+                      15s
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleToggleTimerRun}
+                      className="inline-flex min-h-[54px] items-center justify-center gap-2 rounded-sm border border-iron bg-well px-3 text-sm font-semibold text-chalk transition-colors hover:border-iron-bright active:scale-[0.98] whitespace-nowrap cursor-pointer"
+                    >
+                      {isRunning ? (
+                        <>
+                          <Pause className="h-4 w-4" aria-hidden="true" />
+                          Pause
+                        </>
+                      ) : (
+                        <>
+                          <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+                          {timerRemainingMs < timerTotalMs ? 'Resume' : 'Start'}
+                        </>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleCompleteTimerManually}
+                      className="inline-flex min-h-[54px] items-center justify-center gap-1.5 rounded-sm bg-sage-ox px-3 text-sm font-semibold text-canvas transition-colors hover:opacity-90 active:scale-[0.98] whitespace-nowrap cursor-pointer"
+                    >
+                      <SkipForward className="h-4 w-4" aria-hidden="true" />
+                      Skip Break
+                    </button>
+                  </div>
+                </div>
+              ) : currentExercise.mode === 'timer' ? (
+                /* TIMER EXERCISE BODY (Standard & Circuit) */
                 <div className="space-y-6">
                   <CircularGauge
                     progress={gaugeProgress}
@@ -755,35 +1166,37 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
                     accent="amber"
                   />
 
-                  {/* Round indicator strip */}
-                  <div className="flex flex-wrap items-center justify-center gap-2">
-                    {currentSetFlags.map((done, rIdx) => {
-                      const isCurrent = rIdx === activeRoundIdx;
-                      return (
-                        <button
-                          key={rIdx}
-                          type="button"
-                          onClick={() => {
-                            setTimerEndAt(null);
-                            setActiveRoundIdx(rIdx);
-                            const ms = currentExercise.durationSeconds * 1000;
-                            setTimerTotalMs(ms);
-                            setTimerRemainingMs(ms);
-                          }}
-                          className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-sm border px-3 font-mono text-xs font-semibold tabular-nums transition-colors cursor-pointer ${
-                            done
-                              ? 'border-sage-ox/60 bg-sage-ox/15 text-sage-ox'
-                              : isCurrent
-                                ? 'border-amber-crt bg-amber-crt/15 text-chalk'
-                                : 'border-iron bg-well text-ash hover:border-iron-bright'
-                          }`}
-                        >
-                          {done && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
-                          R{rIdx + 1}
-                        </button>
-                      );
-                    })}
-                  </div>
+                  {/* Standard timer round indicator strip */}
+                  {!isCircuit && (
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      {currentSetFlags.map((done, rIdx) => {
+                        const isCurrent = rIdx === activeRoundIdx;
+                        return (
+                          <button
+                            key={rIdx}
+                            type="button"
+                            onClick={() => {
+                              setTimerEndAt(null);
+                              setActiveRoundIdx(rIdx);
+                              const ms = currentExercise.durationSeconds * 1000;
+                              setTimerTotalMs(ms);
+                              setTimerRemainingMs(ms);
+                            }}
+                            className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-sm border px-3 font-mono text-xs font-semibold tabular-nums transition-colors cursor-pointer ${
+                              done
+                                ? 'border-sage-ox/60 bg-sage-ox/15 text-sage-ox'
+                                : isCurrent
+                                  ? 'border-amber-crt bg-amber-crt/15 text-chalk'
+                                  : 'border-iron bg-well text-ash hover:border-iron-bright'
+                            }`}
+                          >
+                            {done && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
+                            R{rIdx + 1}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
 
                   {/* Primary thumb-zone timer controls */}
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
@@ -816,7 +1229,7 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
 
                     <button
                       type="button"
-                      onClick={handleCompleteTimerRoundManually}
+                      onClick={handleCompleteTimerManually}
                       className="inline-flex min-h-[54px] items-center justify-center gap-2 rounded-sm border border-iron bg-well px-4 text-sm font-semibold text-chalk transition-colors hover:border-sage-ox hover:text-sage-ox sm:col-span-3 whitespace-nowrap cursor-pointer"
                     >
                       <Check className="h-4 w-4" aria-hidden="true" />
@@ -824,8 +1237,52 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
                     </button>
                   </div>
                 </div>
+              ) : isCircuit ? (
+                /* CIRCUIT REPS STEP BODY */
+                <div className="space-y-6">
+                  <div className="rounded-sm border border-iron bg-well px-5 py-7 text-center space-y-2">
+                    <div className="font-mono text-xs uppercase tracking-wider text-ash">
+                      Target Reps · Round {activeRoundIdx + 1}
+                    </div>
+                    <div className="font-mono text-6xl font-semibold tracking-tight text-amber-crt tabular-nums">
+                      {currentExercise.reps}
+                    </div>
+                    <div className="text-sm font-semibold text-chalk">
+                      {currentExercise.reps === 1 ? 'rep' : 'reps'}
+                    </div>
+                    <div className="pt-2 text-xs font-mono text-ash">
+                      Up next: <span className="text-chalk">{upNextDescription}</span>
+                    </div>
+                  </div>
+
+                  {/* Primary single-thumb CTA */}
+                  <div className="flex flex-col gap-2.5 sm:flex-row">
+                    <button
+                      type="button"
+                      onClick={handleCompleteCircuitStep}
+                      className="inline-flex min-h-[56px] flex-1 items-center justify-center gap-2 rounded-sm bg-amber-crt px-5 text-base font-semibold text-canvas transition-colors hover:bg-amber-bright active:scale-[0.98] whitespace-nowrap cursor-pointer"
+                    >
+                      <Check className="h-5 w-5" aria-hidden="true" />
+                      {exerciseIdx < workout.exercises.length - 1
+                        ? 'Complete & Next Step'
+                        : activeRoundIdx < totalRounds - 1
+                          ? `Complete Round ${activeRoundIdx + 1}`
+                          : 'Complete Final Step'}
+                    </button>
+
+                    {isCurrentCircuitStepDone && (
+                      <button
+                        type="button"
+                        onClick={handleToggleCircuitStepDone}
+                        className="inline-flex min-h-[56px] items-center justify-center rounded-sm border border-sage-ox/60 bg-sage-ox/10 px-4 text-xs font-semibold text-sage-ox transition-colors hover:bg-sage-ox/20 whitespace-nowrap cursor-pointer"
+                      >
+                        Logged · Undo
+                      </button>
+                    )}
+                  </div>
+                </div>
               ) : (
-                /* SETS EXERCISE BODY */
+                /* STANDARD SETS EXERCISE BODY */
                 <div className="space-y-5">
                   <div className="divide-y divide-iron border border-iron rounded-sm bg-well">
                     {currentSetFlags.map((done, sIdx) => {
@@ -863,9 +1320,7 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
                               )}
                             </span>
                             <div>
-                              <div className="text-sm font-semibold">
-                                Set {sIdx + 1}
-                              </div>
+                              <div className="text-sm font-semibold">Set {sIdx + 1}</div>
                               <div className="font-mono text-xs text-ash tabular-nums">
                                 {currentExercise.reps}{' '}
                                 {currentExercise.reps === 1 ? 'rep' : 'reps'}
@@ -899,18 +1354,18 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
                     {nextUncheckedSetIndex >= 0
                       ? `Complete Set ${nextUncheckedSetIndex + 1}`
                       : exerciseIdx < workout.exercises.length - 1
-                        ? 'Next Exercise'
+                        ? 'Next Step'
                         : 'Finish Workout'}
                   </button>
                 </div>
               )}
 
-              {/* Prev / Next exercise manual navigation */}
+              {/* Prev / Next step manual navigation */}
               <div className="flex items-center justify-between gap-3 border-t border-iron pt-4">
                 <button
                   type="button"
-                  onClick={() => loadExercise(exerciseIdx - 1, 0, false)}
-                  disabled={exerciseIdx === 0}
+                  onClick={handleManualPrev}
+                  disabled={!canGoPrev}
                   className="inline-flex min-h-[44px] items-center gap-1.5 rounded-sm border border-iron bg-well px-4 text-xs font-semibold text-chalk transition-colors hover:border-iron-bright disabled:opacity-35 whitespace-nowrap cursor-pointer"
                 >
                   <ChevronLeft className="h-4 w-4" aria-hidden="true" />
@@ -919,16 +1374,14 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
 
                 <button
                   type="button"
-                  onClick={() =>
-                    exerciseIdx < workout.exercises.length - 1
-                      ? loadExercise(exerciseIdx + 1, 0, false)
-                      : finishWorkoutNow()
-                  }
+                  onClick={handleManualNext}
                   className="inline-flex min-h-[44px] items-center gap-1.5 rounded-sm border border-iron bg-well px-4 text-xs font-semibold text-chalk transition-colors hover:border-iron-bright whitespace-nowrap cursor-pointer"
                 >
-                  {exerciseIdx < workout.exercises.length - 1 ? (
+                  {hasNextManual ? (
                     <>
-                      Next Exercise
+                      {isCircuit && exerciseIdx === workout.exercises.length - 1
+                        ? `Round ${activeRoundIdx + 2}`
+                        : 'Next Step'}
                       <ChevronRight className="h-4 w-4" aria-hidden="true" />
                     </>
                   ) : (
@@ -944,30 +1397,81 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
         </div>
 
         {/* Exercise Queue Panel */}
-        <aside className="deck-panel rounded-sm p-5 space-y-3 lg:col-span-4">
+        <aside className="deck-panel rounded-sm p-5 space-y-4 lg:col-span-4">
           <div className="flex items-baseline justify-between border-b border-iron pb-3">
-            <h3 className="font-display text-xl font-bold text-chalk">Routine Queue</h3>
+            <h3 className="font-display text-xl font-bold text-chalk">
+              {isCircuit ? `Round ${activeRoundIdx + 1} Queue` : 'Routine Queue'}
+            </h3>
             <span className="font-mono text-xs text-ash tabular-nums">
-              {progressTotals.doneExercises}/{workout.exercises.length} done
+              {isCircuit
+                ? `${progressTotals.completedRounds}/${totalRounds} rounds`
+                : `${progressTotals.doneExercises}/${progressTotals.totalWorkExercises} done`}
             </span>
           </div>
 
+          {/* Circuit round selector strip */}
+          {isCircuit && (
+            <div className="flex flex-wrap gap-1.5 border-b border-iron/70 pb-3">
+              {Array.from({ length: totalRounds }).map((_, rIdx) => {
+                const workDoneInRound = workout.exercises.every(
+                  (ex, exI) => ex.mode === 'break' || Boolean(circuitCompleted[rIdx]?.[exI])
+                );
+                const isSelectedRound = rIdx === activeRoundIdx;
+
+                return (
+                  <button
+                    key={rIdx}
+                    type="button"
+                    onClick={() => loadExercise(0, rIdx, false)}
+                    className={`inline-flex min-h-[38px] items-center gap-1 rounded-sm border px-2.5 font-mono text-xs font-semibold tabular-nums transition-colors cursor-pointer ${
+                      workDoneInRound
+                        ? isSelectedRound
+                          ? 'border-sage-ox bg-sage-ox text-canvas'
+                          : 'border-sage-ox/60 bg-sage-ox/15 text-sage-ox'
+                        : isSelectedRound
+                          ? 'border-amber-crt bg-amber-crt/15 text-chalk'
+                          : 'border-iron bg-well text-ash hover:border-iron-bright hover:text-chalk'
+                    }`}
+                  >
+                    {workDoneInRound && <Check className="h-3 w-3" aria-hidden="true" />}
+                    R{rIdx + 1}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           <ol className="divide-y divide-iron/70">
             {workout.exercises.map((ex, idx) => {
-              const flags = completedMap[ex.id] ?? [];
-              const doneCount = flags.filter(Boolean).length;
-              const isAllDone = flags.length > 0 && doneCount === flags.length;
+              const isBreak = ex.mode === 'break';
               const isActive = idx === exerciseIdx && phase !== 'rest';
+
+              let isAllDone = false;
+              let statusLabel = '';
+
+              if (isCircuit) {
+                isAllDone = Boolean(circuitCompleted[activeRoundIdx]?.[idx]);
+                statusLabel = isAllDone ? 'Done' : isActive ? 'Active' : 'Pending';
+              } else {
+                const flags = completedMap[ex.id] ?? [];
+                const doneCount = flags.filter(Boolean).length;
+                isAllDone = flags.length > 0 && doneCount === flags.length;
+                statusLabel = isAllDone
+                  ? 'Done'
+                  : isBreak
+                    ? isActive
+                      ? 'Active'
+                      : 'Pending'
+                    : `${doneCount}/${flags.length}`;
+              }
 
               return (
                 <li key={ex.id}>
                   <button
                     type="button"
-                    onClick={() => loadExercise(idx, 0, false)}
+                    onClick={() => loadExercise(idx, isCircuit ? activeRoundIdx : 0, false)}
                     className={`flex min-h-[52px] w-full items-center justify-between gap-3 py-3 px-2 text-left transition-colors cursor-pointer ${
-                      isActive
-                        ? 'bg-elevated text-chalk'
-                        : 'text-chalk/85 hover:bg-well'
+                      isActive ? 'bg-elevated text-chalk' : 'text-chalk/85 hover:bg-well'
                     }`}
                   >
                     <div className="min-w-0">
@@ -977,18 +1481,32 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
                             isAllDone
                               ? 'text-sage-ox'
                               : isActive
-                                ? 'text-amber-crt font-semibold'
+                                ? isBreak
+                                  ? 'text-sage-ox font-semibold'
+                                  : 'text-amber-crt font-semibold'
                                 : 'text-ash'
                           }`}
                         >
                           {String(idx + 1).padStart(2, '0')}
                         </span>
-                        <span className="truncate text-sm font-semibold">{ex.name}</span>
+                        <span
+                          className={`truncate text-sm font-semibold ${
+                            isBreak && !isAllDone ? 'text-sage-ox' : ''
+                          }`}
+                        >
+                          {ex.name}
+                        </span>
                       </div>
                       <div className="pl-6 font-mono text-xs text-ash tabular-nums">
-                        {ex.mode === 'timer'
-                          ? `${ex.setsCount} × ${formatDurationShort(ex.durationSeconds)}`
-                          : `${ex.setsCount} × ${ex.reps} reps`}
+                        {isBreak
+                          ? `Break · ${formatDurationShort(ex.durationSeconds)}`
+                          : isCircuit
+                            ? ex.mode === 'timer'
+                              ? formatDurationShort(ex.durationSeconds)
+                              : `${ex.reps} ${ex.reps === 1 ? 'rep' : 'reps'}`
+                            : ex.mode === 'timer'
+                              ? `${ex.setsCount} × ${formatDurationShort(ex.durationSeconds)}`
+                              : `${ex.setsCount} × ${ex.reps} reps`}
                       </div>
                     </div>
 
@@ -997,17 +1515,25 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
                         isAllDone
                           ? 'text-sage-ox font-semibold'
                           : isActive
-                            ? 'text-amber-crt font-semibold'
+                            ? isBreak
+                              ? 'text-sage-ox font-semibold'
+                              : 'text-amber-crt font-semibold'
                             : 'text-ash'
                       }`}
                     >
-                      {isAllDone ? 'Done' : `${doneCount}/${flags.length}`}
+                      {statusLabel}
                     </span>
                   </button>
                 </li>
               );
             })}
           </ol>
+
+          {isCircuit && workout.roundRestSeconds > 0 && (
+            <div className="border-t border-iron/70 pt-3 font-mono text-xs text-ash tabular-nums">
+              Round break: {formatDurationShort(workout.roundRestSeconds)} between rounds
+            </div>
+          )}
         </aside>
       </div>
     </section>

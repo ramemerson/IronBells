@@ -5,6 +5,9 @@ export const workouts = pgTable('workouts', {
   id: text('id').primaryKey(),
   title: text('title').notNull(),
   description: text('description').notNull().default(''),
+  structure: text('structure').notNull().default('standard'),
+  roundsCount: integer('rounds_count').notNull().default(1),
+  roundRestSeconds: integer('round_rest_seconds').notNull().default(0),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });

@@ -13,14 +13,15 @@ interface ImportVideoViewProps {
   onSaveDirectly: (workout: Workout) => Promise<void>;
 }
 
-const SAMPLE_STRENGTH_TEXT = `Upper Body Push/Pull
-- Dumbbell bench press: 4 sets of 10 reps, 90s rest (control the descent)
+const SAMPLE_STRENGTH_TEXT = `Heavy Bell & Upper Strength
+- 5x1 Kettlebell squat, 90s rest (deep brace)
+- 45s break
+- Dumbbell bench press: 4 sets of 10 reps, 90s rest
 - One-arm dumbbell row: four sets of twelve reps, 60s rest
-- Overhead shoulder press: 3x10, 75s rest
 - Forearm plank finisher: 3 rounds of 45 seconds work, 30s rest`;
 
-const SAMPLE_HIIT_TEXT = `15-Minute Bodyweight Conditioning Circuit
-3 rounds of jump squats 40s on / 20s rest, push-ups 35s on / 25s rest, mountain climbers 40s on / 20s rest, hollow body hold 30s on / 20s rest`;
+const SAMPLE_CIRCUIT_TEXT = `5-Round Calisthenics & Bell Circuit
+5 rounds: pushup 10, dips 10, 30s break, kettlebell squat 10, 60s rest between rounds`;
 
 const SAMPLE_GOAL_TEXT = `20 min dumbbell upper body strength`;
 
@@ -42,6 +43,9 @@ export function ImportVideoView({ onOpenInBuilder, onSaveDirectly }: ImportVideo
       id: createId(),
       title: parsed.title || 'Imported Routine',
       description: parsed.description,
+      structure: parsed.structure,
+      roundsCount: parsed.roundsCount,
+      roundRestSeconds: parsed.roundRestSeconds,
       exercises: parsed.exercises.map(({ matchedCatalog: _matched, ...exercise }) => ({
         ...exercise,
         id: createId(),
@@ -64,9 +68,24 @@ export function ImportVideoView({ onOpenInBuilder, onSaveDirectly }: ImportVideo
   };
 
   const hasExercises = parsed.exercises.length > 0;
+  const isCircuit = parsed.structure === 'circuit';
+  const workCount = useMemo(
+    () => parsed.exercises.filter((ex) => ex.mode !== 'break').length,
+    [parsed.exercises]
+  );
+  const breakCount = parsed.exercises.length - workCount;
+
   const estSeconds = useMemo(
-    () => (hasExercises ? estimateWorkoutSeconds({ exercises: parsed.exercises }) : 0),
-    [hasExercises, parsed.exercises]
+    () =>
+      hasExercises
+        ? estimateWorkoutSeconds({
+            structure: parsed.structure,
+            roundsCount: parsed.roundsCount,
+            roundRestSeconds: parsed.roundRestSeconds,
+            exercises: parsed.exercises,
+          })
+        : 0,
+    [hasExercises, parsed.structure, parsed.roundsCount, parsed.roundRestSeconds, parsed.exercises]
   );
 
   return (
@@ -77,7 +96,7 @@ export function ImportVideoView({ onOpenInBuilder, onSaveDirectly }: ImportVideo
           Build from Description
         </h1>
         <p className="text-sm text-ash sm:text-base">
-          Paste workout notes or type a short training goal. Exercises, sets, reps, timers, and rest intervals parse live as you type—completely locally with zero external API keys.
+          Paste workout notes, circuit rounds, timed breaks, or a training goal. Everything parses live locally as you type with zero external API keys.
         </p>
       </div>
 
@@ -101,17 +120,17 @@ export function ImportVideoView({ onOpenInBuilder, onSaveDirectly }: ImportVideo
                   }}
                   className="min-h-[34px] rounded-sm border border-iron bg-well px-2.5 text-xs font-semibold text-ash transition-colors hover:border-iron-bright hover:text-chalk whitespace-nowrap cursor-pointer"
                 >
-                  Strength Notes
+                  Strength + Break
                 </button>
                 <button
                   type="button"
                   onClick={() => {
-                    setDescriptionText(SAMPLE_HIIT_TEXT);
+                    setDescriptionText(SAMPLE_CIRCUIT_TEXT);
                     setSaveError(null);
                   }}
                   className="min-h-[34px] rounded-sm border border-iron bg-well px-2.5 text-xs font-semibold text-ash transition-colors hover:border-iron-bright hover:text-chalk whitespace-nowrap cursor-pointer"
                 >
-                  HIIT Circuit
+                  5-Round Circuit
                 </button>
                 <button
                   type="button"
@@ -136,7 +155,7 @@ export function ImportVideoView({ onOpenInBuilder, onSaveDirectly }: ImportVideo
                 if (saveError) setSaveError(null);
               }}
               maxLength={12000}
-              placeholder={`Paste exercises line by line:\nGoblet squats 4x10 75s rest\nThree sets of 12 pushups 60s rest\nForearm plank 3x45s 30s rest\n\nOr type a goal:\n20 min kettlebell full body HIIT`}
+              placeholder={`Paste standard sets:\n5x1 Kettlebell squat\n30s break\nThree sets of 12 pushups 60s rest\n\nOr a repeating circuit:\npushup 10, dips 10, kettlebell squat 10 repeat 5 times\n\nOr type a goal:\n20 min kettlebell full body HIIT`}
               className="w-full rounded-sm border border-iron bg-well p-3.5 text-sm leading-relaxed text-chalk placeholder:text-ash/55 transition-colors hover:border-iron-bright focus:border-amber-crt"
             />
 
@@ -163,11 +182,11 @@ export function ImportVideoView({ onOpenInBuilder, onSaveDirectly }: ImportVideo
           {/* Compact syntax reference */}
           <div className="border-t border-iron/70 pt-3.5 text-xs text-ash leading-relaxed">
             <span className="font-semibold text-chalk">Recognized formats:</span>{' '}
-            <span className="font-mono text-chalk/85">4x10 squats 90s rest</span> ·{' '}
-            <span className="font-mono text-chalk/85">three sets of 12 pushups</span> ·{' '}
-            <span className="font-mono text-chalk/85">3x45s plank 30s rest</span> ·{' '}
-            <span className="font-mono text-chalk/85">40s on / 20s off</span> ·{' '}
-            <span className="font-mono text-chalk/85">25 min dumbbell upper</span>
+            <span className="font-mono text-chalk/85">5x1 kettlebell squat</span> ·{' '}
+            <span className="font-mono text-chalk/85">pushup 10, dips 10, squat 10 repeat 5 times</span> ·{' '}
+            <span className="font-mono text-chalk/85">30s break</span> ·{' '}
+            <span className="font-mono text-chalk/85">60s rest between rounds</span> ·{' '}
+            <span className="font-mono text-chalk/85">3x45s plank</span>
           </div>
 
           {/* Per-line parse hints */}
@@ -214,7 +233,9 @@ export function ImportVideoView({ onOpenInBuilder, onSaveDirectly }: ImportVideo
                   <span className="font-mono text-xs text-sage-ox">
                     {parsed.mode === 'generated'
                       ? 'Built from training goal'
-                      : 'Parsed from notes'}
+                      : isCircuit
+                        ? 'Parsed circuit routine'
+                        : 'Parsed from notes'}
                   </span>
 
                   {parsed.mode === 'generated' && (
@@ -233,11 +254,37 @@ export function ImportVideoView({ onOpenInBuilder, onSaveDirectly }: ImportVideo
                   {parsed.title}
                 </h2>
 
-                <div className="flex flex-wrap items-center gap-x-2 text-xs font-mono text-ash tabular-nums">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-mono text-ash tabular-nums">
+                  {isCircuit && (
+                    <>
+                      <span className="font-semibold text-amber-crt">
+                        Circuit · {parsed.roundsCount}{' '}
+                        {parsed.roundsCount === 1 ? 'round' : 'rounds'}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                    </>
+                  )}
                   <span>
-                    {parsed.exercises.length}{' '}
-                    {parsed.exercises.length === 1 ? 'exercise' : 'exercises'}
+                    {workCount} {workCount === 1 ? 'exercise' : 'exercises'}
                   </span>
+                  {breakCount > 0 && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="text-sage-ox">
+                        {breakCount} {breakCount === 1 ? 'break' : 'breaks'}
+                      </span>
+                    </>
+                  )}
+                  {isCircuit && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        {parsed.roundRestSeconds > 0
+                          ? `${formatDurationShort(parsed.roundRestSeconds)} round break`
+                          : 'No round break'}
+                      </span>
+                    </>
+                  )}
                   <span aria-hidden="true">·</span>
                   <span>~{formatDurationShort(estSeconds)}</span>
                 </div>
@@ -249,17 +296,40 @@ export function ImportVideoView({ onOpenInBuilder, onSaveDirectly }: ImportVideo
                 {parsed.exercises.map((ex, idx) => (
                   <li key={`${ex.name}-${idx}`} className="py-3 space-y-1">
                     <div className="flex items-baseline justify-between gap-4">
-                      <span className="text-sm font-semibold text-chalk">
-                        <span className="mr-2 font-mono text-xs text-amber-crt tabular-nums">
+                      <span
+                        className={`text-sm font-semibold ${
+                          ex.mode === 'break' ? 'text-sage-ox' : 'text-chalk'
+                        }`}
+                      >
+                        <span
+                          className={`mr-2 font-mono text-xs tabular-nums ${
+                            ex.mode === 'break' ? 'text-sage-ox' : 'text-amber-crt'
+                          }`}
+                        >
                           {String(idx + 1).padStart(2, '0')}
                         </span>
                         {ex.name}
                       </span>
                       <span className="shrink-0 font-mono text-xs text-ash tabular-nums">
-                        {ex.mode === 'timer'
-                          ? `${ex.setsCount} × ${formatDurationShort(ex.durationSeconds)}`
-                          : `${ex.setsCount} × ${ex.reps} reps`}
-                        {ex.restSeconds > 0 ? ` / ${ex.restSeconds}s rest` : ''}
+                        {ex.mode === 'break' ? (
+                          <span className="text-sage-ox">
+                            Break · {formatDurationShort(ex.durationSeconds)}
+                          </span>
+                        ) : isCircuit ? (
+                          <>
+                            {ex.mode === 'timer'
+                              ? formatDurationShort(ex.durationSeconds)
+                              : `${ex.reps} ${ex.reps === 1 ? 'rep' : 'reps'}`}
+                            {ex.restSeconds > 0 ? ` / ${ex.restSeconds}s break` : ''}
+                          </>
+                        ) : (
+                          <>
+                            {ex.mode === 'timer'
+                              ? `${ex.setsCount} × ${formatDurationShort(ex.durationSeconds)}`
+                              : `${ex.setsCount} × ${ex.reps} reps`}
+                            {ex.restSeconds > 0 ? ` / ${ex.restSeconds}s rest` : ''}
+                          </>
+                        )}
                       </span>
                     </div>
                     {ex.notes && <p className="pl-6 text-xs text-ash">{ex.notes}</p>}
@@ -289,20 +359,18 @@ export function ImportVideoView({ onOpenInBuilder, onSaveDirectly }: ImportVideo
             </div>
           ) : (
             <div className="space-y-4 py-4">
-              <h2 className="font-display text-2xl font-bold text-chalk">
-                Live Preview
-              </h2>
+              <h2 className="font-display text-2xl font-bold text-chalk">Live Preview</h2>
               <p className="text-sm text-ash">
                 Start typing or tap an example on the left to see your routine assemble in real time.
               </p>
               <ol className="space-y-3 text-sm text-ash pt-1">
                 <li>
                   <span className="font-mono text-xs text-amber-crt mr-2">01</span>
-                  <strong className="text-chalk font-semibold">Natural phrasing & typos:</strong> Understands written numbers (“three sets of twelve”), shorthand (“db bench 4x10”), and typo corrections automatically.
+                  <strong className="text-chalk font-semibold">Exact exercise names:</strong> Preserves equipment and variation names like “5x1 Kettlebell squat”, “Weighted dips”, or “kb press” without stripping modifiers.
                 </li>
                 <li>
                   <span className="font-mono text-xs text-amber-crt mr-2">02</span>
-                  <strong className="text-chalk font-semibold">Sets or timers:</strong> Automatically routes reps to manual set check-offs and durations (`45s`, `1 min`, `40s on / 20s off`, `Tabata`) to the live countdown gauge.
+                  <strong className="text-chalk font-semibold">Repeating circuits & breaks:</strong> Describe back-to-back circuits (“pushup 10, dips 10, squat 10 repeat 5 times”) and timed breaks (“30s break”, “60s rest between rounds”).
                 </li>
                 <li>
                   <span className="font-mono text-xs text-amber-crt mr-2">03</span>

@@ -1,9 +1,18 @@
-import type { BackupPayload, Exercise, Workout, WorkoutSession } from '../domain/types';
+import type {
+  BackupPayload,
+  Exercise,
+  Workout,
+  WorkoutSession,
+  WorkoutStructure,
+} from '../domain/types';
 
 export interface RoutineImportResponse {
   sourceSummary: string;
   title: string;
   description: string;
+  structure?: WorkoutStructure;
+  roundsCount?: number;
+  roundRestSeconds?: number;
   exercises: Exercise[];
 }
 

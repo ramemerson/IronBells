@@ -9,6 +9,7 @@ import {
   WorkoutSession,
   clampInt,
   createId,
+  normalizeWorkoutStructure,
   sanitizeBackupPayload,
   sanitizeExercise,
   validateWorkoutDraft,
@@ -48,12 +49,23 @@ function parseWorkoutBody(body: unknown, forcedId?: string): Workout {
   const title = typeof obj.title === 'string' ? obj.title.trim().slice(0, 80) : '';
   const description =
     typeof obj.description === 'string' ? obj.description.trim().slice(0, 200) : '';
+  const structure = normalizeWorkoutStructure(obj.structure);
+  const roundsCount = structure === 'circuit' ? clampInt(obj.roundsCount, 1, 50, 3) : 1;
+  const roundRestSeconds =
+    structure === 'circuit' ? clampInt(obj.roundRestSeconds, 0, 600, 60) : 0;
   const rawExercises = Array.isArray(obj.exercises) ? obj.exercises : [];
   const exercises: Exercise[] = rawExercises
     .map(sanitizeExercise)
     .filter((ex): ex is Exercise => ex !== null);
 
-  const validationError = validateWorkoutDraft({ title, description, exercises });
+  const validationError = validateWorkoutDraft({
+    title,
+    description,
+    structure,
+    roundsCount,
+    roundRestSeconds,
+    exercises,
+  });
   if (validationError) {
     throw new Error(validationError);
   }
@@ -67,6 +79,9 @@ function parseWorkoutBody(body: unknown, forcedId?: string): Workout {
     id,
     title,
     description,
+    structure,
+    roundsCount,
+    roundRestSeconds,
     exercises,
     createdAt: typeof obj.createdAt === 'string' ? obj.createdAt : now,
     updatedAt: now,

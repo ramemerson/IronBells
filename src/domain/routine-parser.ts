@@ -3,6 +3,7 @@ import Fuse from 'fuse.js';
 import {
   Exercise,
   ExerciseMode,
+  WorkoutStructure,
   clampInt,
   createId,
   estimateWorkoutSeconds,
@@ -58,6 +59,9 @@ export interface ParsedRoutineResult {
   title: string;
   description: string;
   sourceSummary: string;
+  structure: WorkoutStructure;
+  roundsCount: number;
+  roundRestSeconds: number;
   exercises: ParsedExerciseMeta[];
   hints: ParseHint[];
   detectedGoal?: {
@@ -316,7 +320,7 @@ export const EXERCISE_CATALOG: CatalogExercise[] = [
   },
   {
     name: 'Goblet Squats',
-    aliases: ['goblet squat', 'db goblet squat', 'kb goblet squat', 'dumbbell squat'],
+    aliases: ['goblet squat', 'db goblet squat', 'kb goblet squat'],
     equipment: ['dumbbell', 'kettlebell', 'gym'],
     focus: ['lower', 'legs', 'full'],
     defaultMode: 'sets',
@@ -325,6 +329,36 @@ export const EXERCISE_CATALOG: CatalogExercise[] = [
     defaultDurationSeconds: 45,
     defaultRestSeconds: 75,
     cue: 'Hold weight close to chest, stay upright on descent.',
+  },
+  {
+    name: 'Kettlebell Squat',
+    aliases: [
+      'kettlebell squats',
+      'kb squat',
+      'kb squats',
+      'kettlebell front squat',
+      'double kettlebell squat',
+    ],
+    equipment: ['kettlebell', 'gym'],
+    focus: ['lower', 'legs', 'full'],
+    defaultMode: 'sets',
+    defaultSets: 4,
+    defaultReps: 10,
+    defaultDurationSeconds: 45,
+    defaultRestSeconds: 75,
+    cue: 'Rack kettlebell tight to chest, sit tall between heels.',
+  },
+  {
+    name: 'Dumbbell Squat',
+    aliases: ['dumbbell squats', 'db squat', 'db squats', 'dumbbell front squat'],
+    equipment: ['dumbbell', 'gym'],
+    focus: ['lower', 'legs', 'full'],
+    defaultMode: 'sets',
+    defaultSets: 4,
+    defaultReps: 10,
+    defaultDurationSeconds: 45,
+    defaultRestSeconds: 75,
+    cue: 'Brace core and keep knees tracking smoothly over toes.',
   },
   {
     name: 'Barbell Back Squats',
@@ -755,7 +789,104 @@ function titleCase(text: string): string {
     .join(' ');
 }
 
-function matchCatalogExercise(rawName: string): CatalogExercise | null {
+const EXERCISE_MODIFIER_WORDS = new Set([
+  'kettlebell',
+  'dumbbell',
+  'barbell',
+  'bodyweight',
+  'band',
+  'banded',
+  'resistance',
+  'cable',
+  'machine',
+  'smith',
+  'ring',
+  'rings',
+  'trx',
+  'weighted',
+  'single',
+  'one',
+  'double',
+  'dual',
+  'alternating',
+  'unilateral',
+  'split',
+  'front',
+  'back',
+  'sumo',
+  'zercher',
+  'pistol',
+  'archer',
+  'decline',
+  'incline',
+  'pause',
+  'tempo',
+  'bottoms',
+  'bulgarian',
+  'goblet',
+  'overhead',
+  'landmine',
+  'sandbag',
+  'medicine',
+  'med',
+  'slam',
+  'box',
+  'deficit',
+  'elevated',
+  'seated',
+  'standing',
+  'kneeling',
+  'hanging',
+  'lying',
+  'renegade',
+  'turkish',
+  'cossack',
+  'curtsy',
+  'hack',
+  'sissy',
+  'jefferson',
+  'wide',
+  'narrow',
+  'close',
+  'reverse',
+  'walking',
+  'lateral',
+  'explosive',
+  'plyo',
+  'jump',
+  'jumping',
+  'isometric',
+  'iso',
+  'strict',
+  'kipping',
+  'assisted',
+  'banded',
+  'trx',
+  'bosu',
+  'sled',
+  'trap',
+  'hex',
+  'ez',
+]);
+
+function expandExerciseAbbreviations(text: string): string {
+  return text
+    .replace(/\bkb\b/gi, 'Kettlebell')
+    .replace(/\bdb\b/gi, 'Dumbbell')
+    .replace(/\bbb\b/gi, 'Barbell')
+    .replace(/\bbw\b/gi, 'Bodyweight')
+    .replace(/\bohp\b/gi, 'Overhead Press')
+    .replace(/\brdl\b/gi, 'Romanian Deadlift')
+    .replace(/\brdls\b/gi, 'Romanian Deadlifts');
+}
+
+interface CatalogMatchResult {
+  item: CatalogExercise;
+  exact: boolean;
+  score: number;
+}
+
+function matchCatalogExercise(rawName: string): CatalogMatchResult | null {
   const cleaned = rawName
     .replace(/\bfinisher\b/gi, '')
     .replace(/\bexercise\b/gi, '')
@@ -764,24 +895,77 @@ function matchCatalogExercise(rawName: string): CatalogExercise | null {
   if (cleaned.length < 3) return null;
 
   const lower = cleaned.toLowerCase();
+  const expanded = expandExerciseAbbreviations(cleaned);
+  const expandedLower = expanded.toLowerCase();
+
   const exact = EXERCISE_CATALOG.find(
     (item) =>
       item.name.toLowerCase() === lower ||
-      item.aliases.some((alias) => alias.toLowerCase() === lower)
+      item.name.toLowerCase() === expandedLower ||
+      item.aliases.some(
+        (alias) => alias.toLowerCase() === lower || alias.toLowerCase() === expandedLower
+      )
   );
-  if (exact) return exact;
+  if (exact) return { item: exact, exact: true, score: 0 };
 
-  const results = exerciseFuse.search(cleaned);
+  const results = exerciseFuse.search(expanded);
   if (results.length > 0 && (results[0].score ?? 1) <= 0.28) {
-    return results[0].item;
+    return {
+      item: results[0].item,
+      exact: false,
+      score: results[0].score ?? 0.28,
+    };
   }
   return null;
+}
+
+/**
+ * Decides the final display name for a parsed exercise:
+ * - Exact catalog matches use the canonical catalog name (e.g., "pushups" -> "Push-Ups", "kb squat" -> "Kettlebell Squat").
+ * - Fuzzy matches preserve user-specified equipment or variation modifiers (e.g., "Kettlebell Squat",
+ *   "Weighted Dips", "Single-Leg Squat", "Banded Push-Up") instead of collapsing them to a generic entry.
+ */
+function resolveExerciseDisplayName(
+  cleanedName: string,
+  catalogMatch: CatalogMatchResult | null
+): string {
+  const expanded = titleCase(expandExerciseAbbreviations(cleanedName));
+  if (!catalogMatch) return expanded.slice(0, 80);
+  if (catalogMatch.exact) return catalogMatch.item.name.slice(0, 80);
+
+  const userWords = expanded
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 2);
+  const catalogWords = new Set(
+    catalogMatch.item.name
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((w) => w.length >= 2)
+  );
+
+  // If the user explicitly named an equipment/variation modifier that is NOT in the matched catalog name,
+  // keep the user's descriptive name rather than silently dropping the modifier.
+  const hasMissingModifier = userWords.some(
+    (word) => EXERCISE_MODIFIER_WORDS.has(word) && !catalogWords.has(word)
+  );
+  if (hasMissingModifier) {
+    return expanded.slice(0, 80);
+  }
+
+  // Also preserve multi-word custom names when the fuzzy score is not a tight typo match
+  if (userWords.length >= 2 && catalogMatch.score > 0.14) {
+    return expanded.slice(0, 80);
+  }
+
+  return catalogMatch.item.name.slice(0, 80);
 }
 
 interface GlobalContext {
   defaultRounds: number | null;
   defaultRestSeconds: number | null;
   isTabata: boolean;
+  isCircuit: boolean;
 }
 
 function extractRestSeconds(text: string): { restSeconds: number | null; stripped: string } {
@@ -827,11 +1011,55 @@ function extractRestSeconds(text: string): { restSeconds: number | null; strippe
   return { restSeconds: null, stripped: working };
 }
 
+function parseStandaloneBreakClause(rawClause: string): ParsedExerciseMeta | null {
+  const trimmed = rawClause.replace(/^\s*(?:[•*\-–—]+|\d+[.)])\s*/, '').trim();
+  if (!trimmed) return null;
+  const working = normalizeNaturalLanguage(trimmed);
+
+  // Do not treat "rest 60s between sets/rounds" global directives as a standalone step
+  if (/\b(?:between|after\s+each|per)\s+(?:sets?|rounds?|circuits?|exercises?)\b/i.test(working)) {
+    return null;
+  }
+
+  // Match "break 60s", "60s break", "rest break 45s", "1 min rest", "water break 30s"
+  const matchA = working.match(
+    /^(?:(?:water|quick|short|recovery|rest)\s+)?(?:break|rest|recovery)\s*(?:for|:|-)?\s*(\d+(?:\.\d+)?)\s*(s|sec|secs|second|seconds|m|min|mins|minute|minutes)$/i
+  );
+  const matchB = working.match(
+    /^(\d+(?:\.\d+)?)\s*(s|sec|secs|second|seconds|m|min|mins|minute|minutes)\s*(?:water\s+|quick\s+|short\s+|recovery\s+)?(?:rest\s+break|break|rest|recovery)$/i
+  );
+
+  const match = matchA ?? matchB;
+  if (!match) return null;
+
+  const secs = clampInt(
+    parseDurationToSeconds(parseFloat(match[1]), match[2]),
+    5,
+    3600,
+    60
+  );
+
+  return {
+    id: createId(),
+    name: 'Rest Break',
+    mode: 'break',
+    setsCount: 1,
+    reps: 1,
+    durationSeconds: secs,
+    restSeconds: 0,
+    notes: '',
+    matchedCatalog: false,
+  };
+}
+
 function parseSingleExerciseClause(
   rawClause: string,
   globalCtx: GlobalContext
 ): ParsedExerciseMeta | null {
-  const trimmed = rawClause.replace(/^[\s•*\-–—\d.)]+(?=[A-Za-z0-9])/, '').trim();
+  const standaloneBreak = parseStandaloneBreakClause(rawClause);
+  if (standaloneBreak) return standaloneBreak;
+
+  const trimmed = rawClause.replace(/^\s*(?:[•*\-–—]+|\d+[.)])\s*/, '').trim();
   if (!trimmed || trimmed.length < 3) return null;
 
   // Normalize English words to numbers with compromise
@@ -839,7 +1067,7 @@ function parseSingleExerciseClause(
   const extractedNotes: string[] = [];
 
   // 1. Extract parenthetical cues "(control the descent)" (skip if purely numeric rest)
-  working = working.replace(/\(([^()]{2,120})\)/g, (full, inner: string) => {
+  working = working.replace(/\(([^()]{2,120})\)/g, (_full, inner: string) => {
     const cleanInner = inner.trim();
     if (/^\d+\s*(?:s|sec|m|min).*(?:rest|off|break)$/i.test(cleanInner)) {
       return ` ${cleanInner} `;
@@ -909,7 +1137,6 @@ function parseSingleExerciseClause(
     );
     if (singleTime) {
       const secs = parseDurationToSeconds(parseFloat(singleTime[1]), singleTime[2]);
-      // Avoid mistaking "20 min dumbbell upper body" goal prompts as a single exercise
       if (secs <= 300 || /\b(?:hold|plank|wall sit|carry|rope|run|row|bike|sprint|hang)\b/i.test(working)) {
         mode = 'timer';
         durationSeconds = secs;
@@ -929,7 +1156,7 @@ function parseSingleExerciseClause(
 
   // 6. Sets & Reps patterns
   if (mode === null) {
-    // 6a: "4x10", "4 x 10-12", "4 sets of 10-12 reps", "3 sets x 8"
+    // 6a: "4x10", "5x1 Kettlebell squat", "4 x 10-12", "4 sets of 10-12 reps"
     const setsXReps = working.match(
       /\b(\d+)\s*(?:x|sets?\s*(?:of|x)?)\s*(\d+)(?:\s*-\s*(\d+))?(?:\s*(?:reps?|each|per\s*side))?\b/i
     );
@@ -956,6 +1183,29 @@ function parseSingleExerciseClause(
     }
   }
 
+  if (mode === null) {
+    // 6c: Bare rep count like "pushup 10", "dips 10", "kettlebell squat 10", or "10 pushups"
+    const cleanedForBare = working.replace(/[:;,/|•*]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+    const isGoalLike = /\b(?:min|minute|minutes|workout|routine|plan|program|session|rounds?|circuits?|times)\b/i.test(
+      cleanedForBare
+    );
+    if (!isGoalLike) {
+      const trailingBare = cleanedForBare.match(/^([A-Za-z][A-Za-z0-9\s'-]{1,60}?)\s+(\d{1,3})$/);
+      const leadingBare = cleanedForBare.match(/^(\d{1,3})\s+([A-Za-z][A-Za-z0-9\s'-]{2,60})$/);
+      if (trailingBare) {
+        mode = 'sets';
+        reps = parseInt(trailingBare[2], 10);
+        setsCount = globalCtx.isCircuit ? 1 : null;
+        working = trailingBare[1];
+      } else if (leadingBare) {
+        mode = 'sets';
+        reps = parseInt(leadingBare[1], 10);
+        setsCount = globalCtx.isCircuit ? 1 : null;
+        working = leadingBare[2];
+      }
+    }
+  }
+
   // 7. Clean leftover punctuation & filler words to isolate exercise name
   const cleanedName = working
     .replace(/\b(?:did|do|complete|perform|then|with|for|of|work|on|reps?|sets?|rounds?)\b/gi, ' ')
@@ -976,41 +1226,45 @@ function parseSingleExerciseClause(
     if (/\b(?:min|minute|minutes|workout|routine|plan|program|session)\b/i.test(trimmed)) {
       return null;
     }
-    mode = catalogMatch.defaultMode;
+    mode = catalogMatch.item.defaultMode;
   }
 
-  const finalSets = clampInt(
-    setsCount ??
-      (globalCtx.isTabata
-        ? 8
-        : globalCtx.defaultRounds ?? catalogMatch?.defaultSets ?? 3),
-    1,
-    50,
-    3
-  );
+  const finalSets = globalCtx.isCircuit
+    ? 1
+    : clampInt(
+        setsCount ??
+          (globalCtx.isTabata
+            ? 8
+            : globalCtx.defaultRounds ?? catalogMatch?.item.defaultSets ?? 3),
+        1,
+        50,
+        3
+      );
 
-  const finalReps = clampInt(reps ?? catalogMatch?.defaultReps ?? 10, 1, 500, 10);
+  const finalReps = clampInt(reps ?? catalogMatch?.item.defaultReps ?? 10, 1, 500, 10);
   const finalDuration = clampInt(
-    durationSeconds ?? (globalCtx.isTabata ? 20 : catalogMatch?.defaultDurationSeconds ?? 45),
+    durationSeconds ?? (globalCtx.isTabata ? 20 : catalogMatch?.item.defaultDurationSeconds ?? 45),
     5,
     3600,
     45
   );
   const finalRest = clampInt(
     restSeconds ??
-      (globalCtx.isTabata
-        ? 10
-        : globalCtx.defaultRestSeconds ??
-          catalogMatch?.defaultRestSeconds ??
-          (mode === 'timer' ? 20 : 60)),
+      (globalCtx.isCircuit
+        ? globalCtx.defaultRestSeconds ?? 0
+        : globalCtx.isTabata
+          ? 10
+          : globalCtx.defaultRestSeconds ??
+            catalogMatch?.item.defaultRestSeconds ??
+            (mode === 'timer' ? 20 : 60)),
     0,
     600,
-    mode === 'timer' ? 20 : 60
+    globalCtx.isCircuit ? 0 : mode === 'timer' ? 20 : 60
   );
 
-  const finalName = (catalogMatch ? catalogMatch.name : titleCase(cleanedName)).slice(0, 80);
+  const finalName = resolveExerciseDisplayName(cleanedName, catalogMatch);
   const finalNotes = (
-    extractedNotes.length > 0 ? extractedNotes.join(' · ') : catalogMatch?.cue ?? ''
+    extractedNotes.length > 0 ? extractedNotes.join(' · ') : catalogMatch?.item.cue ?? ''
   ).slice(0, 180);
 
   return {
@@ -1147,8 +1401,9 @@ function generateRoutineFromGoal(
     }
   }
 
-  const isIntervalStyle =
-    style === 'hiit' || style === 'tabata' || style === 'conditioning' || style === 'mobility';
+  const isCircuitStyle =
+    /\bcircuit\b/i.test(normalized) || style === 'hiit' || style === 'conditioning';
+  const circuitRounds = targetMinutes <= 15 ? 3 : targetMinutes <= 25 ? 4 : 5;
 
   const exercises: ParsedExerciseMeta[] = selected.map((item) => {
     if (style === 'tabata') {
@@ -1179,16 +1434,15 @@ function generateRoutineFromGoal(
       };
     }
 
-    if (isIntervalStyle) {
-      const rounds = targetMinutes <= 15 ? 3 : targetMinutes <= 25 ? 4 : 5;
+    if (isCircuitStyle) {
       return {
         id: createId(),
         name: item.name,
         mode: 'timer',
-        setsCount: rounds,
+        setsCount: 1,
         reps: 1,
         durationSeconds: 40,
-        restSeconds: 20,
+        restSeconds: 15,
         notes: item.cue,
         matchedCatalog: true,
       };
@@ -1243,23 +1497,37 @@ function generateRoutineFromGoal(
   const styleLabels: Record<StyleTag, string> = {
     strength: 'Strength',
     hypertrophy: 'Hypertrophy',
-    hiit: 'HIIT',
+    hiit: 'HIIT Circuit',
     tabata: 'Tabata',
-    conditioning: 'Conditioning',
+    conditioning: 'Circuit',
     mobility: 'Flow',
   };
+
+  const structure: WorkoutStructure = isCircuitStyle ? 'circuit' : 'standard';
+  const roundsCount = isCircuitStyle ? circuitRounds : 1;
+  const roundRestSeconds = isCircuitStyle ? 60 : 0;
 
   const title = `${targetMinutes}-Min ${equipLabels[equipment]} ${focusLabels[focus]} ${styleLabels[style]}`
     .replace(/\s+/g, ' ')
     .slice(0, 80);
 
-  const estSec = estimateWorkoutSeconds({ exercises });
+  const estSec = estimateWorkoutSeconds({
+    exercises,
+    structure,
+    roundsCount,
+    roundRestSeconds,
+  });
 
   return {
     mode: 'generated',
     title,
     description: `${equipLabels[equipment]} ${focusLabels[focus].toLowerCase()} ${styleLabels[style].toLowerCase()} routine built locally from your goal.`,
-    sourceSummary: `Generated ${exercises.length} exercises (~${formatDurationShort(estSec)}) targeting ${focusLabels[focus].toLowerCase()} with ${equipLabels[equipment].toLowerCase()} gear.`,
+    sourceSummary: isCircuitStyle
+      ? `Generated ${roundsCount}-round circuit with ${exercises.length} exercises (~${formatDurationShort(estSec)}).`
+      : `Generated ${exercises.length} exercises (~${formatDurationShort(estSec)}) targeting ${focusLabels[focus].toLowerCase()} with ${equipLabels[equipment].toLowerCase()} gear.`,
+    structure,
+    roundsCount,
+    roundRestSeconds,
     exercises,
     hints: [],
     detectedGoal: {
@@ -1268,6 +1536,75 @@ function generateRoutineFromGoal(
       focus,
       style,
     },
+  };
+}
+
+function extractCircuitDirectives(text: string): {
+  stripped: string;
+  roundsCount: number | null;
+  roundRestSeconds: number | null;
+  mentionedCircuit: boolean;
+} {
+  let working = text;
+  let roundsCount: number | null = null;
+  let roundRestSeconds: number | null = null;
+  let mentionedCircuit = /\bcircuit\b/i.test(working);
+
+  // Extract round rest directives like "60s rest between rounds", "rest 90s after each round", "no rest between rounds"
+  if (/\bno\s+(?:rest|break)\s+(?:between|after)\s+(?:each\s+)?(?:rounds?|circuits?)\b/i.test(working)) {
+    roundRestSeconds = 0;
+    mentionedCircuit = true;
+    working = working.replace(
+      /(?:[,;/|-]\s*|\bwith\s+|\b)?\bno\s+(?:rest|break)\s+(?:between|after)\s+(?:each\s+)?(?:rounds?|circuits?)\b/gi,
+      ' '
+    );
+  } else {
+    const afterRoundRest = working.match(
+      /(?:[,;/|-]\s*|\bwith\s+|\b)?(\d+(?:\.\d+)?)\s*(s|sec|secs|second|seconds|m|min|mins|minute|minutes)\s*(?:of\s+)?(?:rest|break|recovery)\s*(?:between|after)\s*(?:each\s+)?(?:rounds?|circuits?)\b/i
+    );
+    const beforeRoundRest = working.match(
+      /(?:[,;/|-]\s*|\bwith\s+|\b)?(?:rest|break|recovery)\s*:?\s*(\d+(?:\.\d+)?)\s*(s|sec|secs|second|seconds|m|min|mins|minute|minutes)\s*(?:between|after)\s*(?:each\s+)?(?:rounds?|circuits?)\b/i
+    );
+    const shortRoundRest = working.match(
+      /(?:[,;/|-]\s*|\bwith\s+|\b)?(\d+(?:\.\d+)?)\s*(s|sec|secs|second|seconds|m|min|mins|minute|minutes)\s*round\s*(?:rest|break)\b/i
+    );
+    const restMatch = afterRoundRest ?? beforeRoundRest ?? shortRoundRest;
+    if (restMatch) {
+      roundRestSeconds = clampInt(
+        parseDurationToSeconds(parseFloat(restMatch[1]), restMatch[2]),
+        0,
+        600,
+        60
+      );
+      mentionedCircuit = true;
+      working = working.replace(restMatch[0], ' ');
+    }
+  }
+
+  // Extract trailing/inline repeat clauses:
+  // "and then repeat 5 times", "repeat 5x", "repeat whole thing 5 times", "for 5 rounds", "x5 rounds"
+  const repeatPatterns = [
+    /(?:[,;|-]\s*|\s+)(?:and\s+)?(?:then\s+)?(?:have\s+that\s+)?repeat(?:ed)?(?:\s+(?:the\s+)?(?:whole\s+thing|circuit|all|it))?\s*(?:for\s+)?(\d+)\s*(?:times|x|rounds?|circuits?|laps?)\b/i,
+    /^(?:and\s+)?(?:then\s+)?(?:have\s+that\s+)?repeat(?:ed)?(?:\s+(?:the\s+)?(?:whole\s+thing|circuit|all|it))?\s*(?:for\s+)?(\d+)\s*(?:times|x|rounds?|circuits?|laps?)\b/i,
+    /(?:[,;|-]\s*|\s+)(?:for\s+|x\s*)(\d+)\s*(?:rounds?|circuits?|laps?)\b/i,
+    /\bcircuit\s*(?:x\s*)?(\d+)\s*(?:x|rounds?|times)?\b/i,
+  ];
+
+  for (const pattern of repeatPatterns) {
+    const match = working.match(pattern);
+    if (match) {
+      roundsCount = clampInt(parseInt(match[1], 10), 1, 50, 3);
+      mentionedCircuit = true;
+      working = working.replace(match[0], ' ');
+      break;
+    }
+  }
+
+  return {
+    stripped: working.replace(/\s{2,}/g, ' ').trim(),
+    roundsCount,
+    roundRestSeconds,
+    mentionedCircuit,
   };
 }
 
@@ -1286,6 +1623,9 @@ export function parseOrGenerateRoutine(
       title: '',
       description: '',
       sourceSummary: '',
+      structure: 'standard',
+      roundsCount: 1,
+      roundRestSeconds: 0,
       exercises: [],
       hints: [],
     };
@@ -1301,11 +1641,26 @@ export function parseOrGenerateRoutine(
     defaultRounds: null,
     defaultRestSeconds: null,
     isTabata: false,
+    isCircuit: false,
   };
 
   let detectedTitle = '';
+  let detectedCircuitRounds: number | null = null;
+  let detectedRoundRestSeconds: number | null = null;
   const exercises: ParsedExerciseMeta[] = [];
   const hints: ParseHint[] = [];
+
+  // Pre-scan full input for circuit repeat instructions (e.g., "repeat 5 times" on the last line)
+  const fullNormalized = normalizeNaturalLanguage(bounded);
+  const fullCircuitScan = extractCircuitDirectives(fullNormalized);
+  if (fullCircuitScan.roundsCount !== null) {
+    globalCtx.isCircuit = true;
+    detectedCircuitRounds = fullCircuitScan.roundsCount;
+  }
+  if (fullCircuitScan.roundRestSeconds !== null) {
+    globalCtx.isCircuit = true;
+    detectedRoundRestSeconds = fullCircuitScan.roundRestSeconds;
+  }
 
   for (let i = 0; i < rawLines.length; i += 1) {
     const rawLine = rawLines[i];
@@ -1318,8 +1673,27 @@ export function parseOrGenerateRoutine(
       continue;
     }
 
+    // Check for standalone circuit directive / repeat line (e.g., "Repeat 5 times, 60s rest between rounds")
+    const lineDirective = extractCircuitDirectives(normLine);
+    if (lineDirective.roundsCount !== null) {
+      globalCtx.isCircuit = true;
+      detectedCircuitRounds = lineDirective.roundsCount;
+    }
+    if (lineDirective.roundRestSeconds !== null) {
+      globalCtx.isCircuit = true;
+      detectedRoundRestSeconds = lineDirective.roundRestSeconds;
+    }
+    if (
+      (lineDirective.roundsCount !== null || lineDirective.roundRestSeconds !== null) &&
+      (!lineDirective.stripped || /^[\s,.;:\-()]+$/.test(lineDirective.stripped))
+    ) {
+      continue;
+    }
+
     // Check for global rest directive line (e.g., "Rest: 60s between sets")
-    if (/^(?:rest|break)\s*:?\s*\d+/i.test(normLine)) {
+    if (
+      /^(?:rest|break)\s*:?\s*\d+.*\b(?:between|per|after)\s+(?:sets?|exercises?)\b/i.test(normLine)
+    ) {
       const { restSeconds } = extractRestSeconds(normLine);
       if (restSeconds !== null) {
         globalCtx.defaultRestSeconds = restSeconds;
@@ -1327,19 +1701,38 @@ export function parseOrGenerateRoutine(
       }
     }
 
-    // Check for leading "3 rounds of: ..." or "3 rounds of jump squats 40s..., push-ups 35s..."
-    let lineBody = rawLine;
+    // Check for leading "5 rounds of: ..." or "3 rounds: pushup 10, dips 10, squat 10"
+    let lineBody =
+      lineDirective.roundsCount !== null || lineDirective.roundRestSeconds !== null
+        ? lineDirective.stripped
+        : rawLine;
     let localRounds = globalCtx.defaultRounds;
-    const roundsPrefix = normLine.match(/^(\d+)\s*(?:rounds?|circuits?|sets?)\s*(?:of)?\s*:?\s*(.*)$/i);
+    let localIsCircuit = globalCtx.isCircuit;
+
+    const roundsPrefix = normalizeNaturalLanguage(lineBody).match(
+      /^(\d+)\s*(?:rounds?|circuits?)\s*(?:of)?\s*:?\s*(.*)$/i
+    );
     if (roundsPrefix) {
-      const roundsNum = clampInt(parseInt(roundsPrefix[1], 10), 1, 30, 3);
+      const roundsNum = clampInt(parseInt(roundsPrefix[1], 10), 1, 50, 3);
       const remainder = roundsPrefix[2].trim();
+      globalCtx.isCircuit = true;
+      localIsCircuit = true;
+      detectedCircuitRounds = roundsNum;
       if (!remainder) {
         globalCtx.defaultRounds = roundsNum;
         continue;
       }
       localRounds = roundsNum;
       lineBody = remainder;
+    }
+
+    // Strip parenthetical round rest inside a header/circuit line
+    const cleanedBodyDirective = extractCircuitDirectives(normalizeNaturalLanguage(lineBody));
+    if (cleanedBodyDirective.roundRestSeconds !== null) {
+      detectedRoundRestSeconds = cleanedBodyDirective.roundRestSeconds;
+      globalCtx.isCircuit = true;
+      localIsCircuit = true;
+      lineBody = cleanedBodyDirective.stripped || lineBody;
     }
 
     // Split inline comma/semicolon lists ONLY if multiple clauses look like exercises
@@ -1350,12 +1743,12 @@ export function parseOrGenerateRoutine(
 
     const parsedFromLine: ParsedExerciseMeta[] = [];
     if (commaParts.length > 1) {
-      // Test whether multiple parts actually parse as separate exercises (e.g. circuit line)
       const candidateExercises = commaParts
         .map((part) =>
           parseSingleExerciseClause(part, {
             ...globalCtx,
             defaultRounds: localRounds,
+            isCircuit: localIsCircuit,
           })
         )
         .filter((ex): ex is ParsedExerciseMeta => ex !== null);
@@ -1363,10 +1756,10 @@ export function parseOrGenerateRoutine(
       if (candidateExercises.length >= 2) {
         parsedFromLine.push(...candidateExercises);
       } else {
-        // Otherwise treat the whole line as a single exercise (comma separated rest or cue)
         const single = parseSingleExerciseClause(lineBody, {
           ...globalCtx,
           defaultRounds: localRounds,
+          isCircuit: localIsCircuit,
         });
         if (single) parsedFromLine.push(single);
       }
@@ -1374,6 +1767,7 @@ export function parseOrGenerateRoutine(
       const single = parseSingleExerciseClause(lineBody, {
         ...globalCtx,
         defaultRounds: localRounds,
+        isCircuit: localIsCircuit,
       });
       if (single) parsedFromLine.push(single);
     }
@@ -1392,23 +1786,54 @@ export function parseOrGenerateRoutine(
     hints.push({
       lineNumber: i + 1,
       rawText: rawLine.slice(0, 90),
-      reason: 'Could not read sets, reps, or timer. Try "Squats 4x10 60s rest" or "Plank 3x45s 30s rest".',
+      reason:
+        'Could not read sets, reps, or timer. Try "5x1 Kettlebell squat" or "5 rounds: pushup 10, dips 10, squat 10".',
     });
   }
 
   if (exercises.length > 0) {
-    const setsCount = exercises.filter((e) => e.mode === 'sets').length;
-    const timersCount = exercises.filter((e) => e.mode === 'timer').length;
-    const catalogMatches = exercises.filter((e) => e.matchedCatalog).length;
+    const isCircuit = Boolean(globalCtx.isCircuit && detectedCircuitRounds !== null);
+    const structure: WorkoutStructure = isCircuit ? 'circuit' : 'standard';
+    const roundsCount = isCircuit ? clampInt(detectedCircuitRounds, 1, 50, 3) : 1;
+    const roundRestSeconds = isCircuit
+      ? clampInt(detectedRoundRestSeconds ?? 60, 0, 600, 60)
+      : 0;
+
+    // Normalize exercises when circuit was detected after earlier lines were parsed
+    const normalizedExercises = isCircuit
+      ? exercises.map((ex) => ({
+          ...ex,
+          setsCount: 1,
+        }))
+      : exercises;
+
+    const workExercises = normalizedExercises.filter((e) => e.mode !== 'break');
+    const breakSteps = normalizedExercises.filter((e) => e.mode === 'break').length;
+    const setsCount = workExercises.filter((e) => e.mode === 'sets').length;
+    const timersCount = workExercises.filter((e) => e.mode === 'timer').length;
+
+    const summaryBase = isCircuit
+      ? `Parsed ${roundsCount}-round circuit with ${workExercises.length} ${workExercises.length === 1 ? 'exercise' : 'exercises'}${
+          roundRestSeconds > 0 ? ` and ${formatDurationShort(roundRestSeconds)} break between rounds` : ''
+        }`
+      : `Parsed ${workExercises.length} ${workExercises.length === 1 ? 'exercise' : 'exercises'} (${setsCount} sets, ${timersCount} ${timersCount === 1 ? 'timer' : 'timers'}${
+          breakSteps > 0 ? `, ${breakSteps} ${breakSteps === 1 ? 'break' : 'breaks'}` : ''
+        })`;
 
     return {
       mode: 'parsed',
-      title: (detectedTitle || 'Imported Workout Routine').slice(0, 80),
-      description: `Parsed ${exercises.length} ${exercises.length === 1 ? 'exercise' : 'exercises'} (${setsCount} sets, ${timersCount} ${timersCount === 1 ? 'timer' : 'timers'}).`,
-      sourceSummary: `Parsed ${exercises.length} exercises (${catalogMatches} matched to catalog)${
+      title: (
+        detectedTitle ||
+        (isCircuit ? `${roundsCount}-Round Circuit Routine` : 'Imported Workout Routine')
+      ).slice(0, 80),
+      description: `${summaryBase}.`,
+      sourceSummary: `${summaryBase}${
         hints.length > 0 ? ` · ${hints.length} line${hints.length === 1 ? '' : 's'} skipped` : ''
       }.`,
-      exercises,
+      structure,
+      roundsCount,
+      roundRestSeconds,
+      exercises: normalizedExercises,
       hints,
     };
   }
@@ -1424,6 +1849,9 @@ export function parseOrGenerateRoutine(
     title: '',
     description: '',
     sourceSummary: '',
+    structure: 'standard',
+    roundsCount: 1,
+    roundRestSeconds: 0,
     exercises: [],
     hints:
       hints.length > 0
@@ -1433,7 +1861,7 @@ export function parseOrGenerateRoutine(
               lineNumber: 1,
               rawText: rawLines[0]?.slice(0, 90) ?? '',
               reason:
-                'Add exercise details like "Bench press 4x10 90s rest" or a goal like "20 min dumbbell upper body".',
+                'Add exercises like "5x1 Kettlebell squat" or "5 rounds: pushup 10, dips 10, squat 10".',
             },
           ],
   };

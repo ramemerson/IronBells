@@ -1,13 +1,15 @@
-export type ExerciseMode = 'sets' | 'timer';
+export type ExerciseMode = 'sets' | 'timer' | 'break';
+
+export type WorkoutStructure = 'standard' | 'circuit';
 
 export interface Exercise {
   id: string;
   name: string;
   mode: ExerciseMode;
-  setsCount: number;       // Sets for 'sets' mode, or rounds for 'timer' mode (1..50)
+  setsCount: number;       // Sets for 'sets' mode, rounds for 'timer' mode (1..50), 1 for 'break' or circuit
   reps: number;            // Target reps when mode === 'sets' (1..500)
-  durationSeconds: number; // Work timer seconds when mode === 'timer' (5..3600)
-  restSeconds: number;     // Rest countdown between sets/rounds (0..600)
+  durationSeconds: number; // Work timer seconds ('timer') or break seconds ('break') (5..3600)
+  restSeconds: number;     // Optional rest countdown after each set/exercise (0..600)
   notes: string;
 }
 
@@ -15,6 +17,9 @@ export interface Workout {
   id: string;
   title: string;
   description: string;
+  structure: WorkoutStructure;
+  roundsCount: number;      // Total circuit rounds when structure === 'circuit' (1..50)
+  roundRestSeconds: number; // Optional timed break between circuit rounds (0..600)
   exercises: Exercise[];
   createdAt: string;
   updatedAt: string;
@@ -51,15 +56,31 @@ export function createId(): string {
   return `id-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-export function createEmptyExercise(mode: ExerciseMode = 'sets'): Exercise {
+export function createEmptyExercise(
+  mode: ExerciseMode = 'sets',
+  structure: WorkoutStructure = 'standard'
+): Exercise {
+  if (mode === 'break') {
+    return {
+      id: createId(),
+      name: 'Rest Break',
+      mode: 'break',
+      setsCount: 1,
+      reps: 1,
+      durationSeconds: 60,
+      restSeconds: 0,
+      notes: '',
+    };
+  }
+
   return {
     id: createId(),
     name: '',
     mode,
-    setsCount: mode === 'sets' ? 3 : 3,
+    setsCount: structure === 'circuit' ? 1 : 3,
     reps: 10,
     durationSeconds: 45,
-    restSeconds: mode === 'sets' ? 60 : 20,
+    restSeconds: structure === 'circuit' ? 0 : mode === 'sets' ? 60 : 20,
     notes: '',
   };
 }
@@ -70,12 +91,43 @@ export function clampInt(value: unknown, min: number, max: number, fallback: num
   return Math.max(min, Math.min(max, Math.round(num)));
 }
 
-export function estimateWorkoutSeconds(workout: Pick<Workout, 'exercises'>): number {
+export function normalizeExerciseMode(raw: unknown): ExerciseMode {
+  if (raw === 'timer' || raw === 'break') return raw;
+  return 'sets';
+}
+
+export function normalizeWorkoutStructure(raw: unknown): WorkoutStructure {
+  return raw === 'circuit' ? 'circuit' : 'standard';
+}
+
+export function estimateWorkoutSeconds(
+  workout: Pick<Workout, 'exercises'> &
+    Partial<Pick<Workout, 'structure' | 'roundsCount' | 'roundRestSeconds'>>
+): number {
+  const structure = workout.structure === 'circuit' ? 'circuit' : 'standard';
+
+  if (structure === 'circuit') {
+    const rounds = Math.max(1, workout.roundsCount ?? 1);
+    const roundRest = Math.max(0, workout.roundRestSeconds ?? 0);
+    const oneRoundSeconds = workout.exercises.reduce((total, ex, idx) => {
+      const work =
+        ex.mode === 'break' || ex.mode === 'timer'
+          ? ex.durationSeconds
+          : Math.max(18, ex.reps * 2.5);
+      const isLastInRound = idx === workout.exercises.length - 1;
+      const transitionRest = ex.mode === 'break' || isLastInRound ? 0 : ex.restSeconds;
+      return total + work + transitionRest;
+    }, 0);
+    return Math.round(rounds * oneRoundSeconds + Math.max(0, rounds - 1) * roundRest);
+  }
+
   return workout.exercises.reduce((total, ex) => {
+    if (ex.mode === 'break') {
+      return total + ex.durationSeconds;
+    }
     const rounds = Math.max(1, ex.setsCount);
     const workPerRound = ex.mode === 'timer' ? ex.durationSeconds : Math.max(20, ex.reps * 3);
     const restCount = Math.max(0, rounds - 1);
-    // Include transition rest after finishing an exercise if restSeconds > 0
     return total + rounds * workPerRound + restCount * ex.restSeconds + Math.min(ex.restSeconds, 30);
   }, 0);
 }
@@ -132,12 +184,13 @@ export function computeSessionStats(sessions: WorkoutSession[]): SessionStats {
     return { totalSessions: 0, totalMinutes: 0, streakDays: 0 };
   }
 
-  // Unique local calendar days (YYYY-MM-DD)
   const dayKeys = new Set<string>();
   for (const s of sessions) {
     const d = new Date(s.completedAt);
     if (!Number.isNaN(d.getTime())) {
-      dayKeys.add(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`);
+      dayKeys.add(
+        `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+      );
     }
   }
 
@@ -146,7 +199,6 @@ export function computeSessionStats(sessions: WorkoutSession[]): SessionStats {
     `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
   const cursor = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-  // Allow streak to count if user trained today OR yesterday
   if (!dayKeys.has(toKey(cursor))) {
     cursor.setDate(cursor.getDate() - 1);
   }
@@ -163,6 +215,9 @@ export function computeSessionStats(sessions: WorkoutSession[]): SessionStats {
 export function validateWorkoutDraft(draft: {
   title: string;
   description: string;
+  structure?: WorkoutStructure;
+  roundsCount?: number;
+  roundRestSeconds?: number;
   exercises: Exercise[];
 }): string | null {
   if (!draft.title.trim()) {
@@ -174,10 +229,33 @@ export function validateWorkoutDraft(draft: {
   if (draft.exercises.length === 0) {
     return 'Add at least one exercise to save this routine.';
   }
+
+  const nonBreakCount = draft.exercises.filter((ex) => ex.mode !== 'break').length;
+  if (nonBreakCount === 0) {
+    return 'Add at least one exercise alongside your timed breaks.';
+  }
+
+  if (draft.structure === 'circuit') {
+    const rounds = draft.roundsCount ?? 1;
+    if (rounds < 1 || rounds > 50) {
+      return 'Circuit rounds must be between 1 and 50.';
+    }
+    const roundRest = draft.roundRestSeconds ?? 0;
+    if (roundRest < 0 || roundRest > 600) {
+      return 'Break between rounds must be between 0 and 600 seconds.';
+    }
+  }
+
   for (let i = 0; i < draft.exercises.length; i += 1) {
     const ex = draft.exercises[i];
     if (!ex.name.trim()) {
-      return `Exercise #${i + 1} needs a name.`;
+      return `Step #${i + 1} needs a name.`;
+    }
+    if (ex.mode === 'break') {
+      if (ex.durationSeconds < 5 || ex.durationSeconds > 3600) {
+        return `${ex.name}: break duration must be between 5 and 3600 seconds.`;
+      }
+      continue;
     }
     if (ex.setsCount < 1 || ex.setsCount > 50) {
       return `${ex.name}: sets or rounds must be between 1 and 50.`;
@@ -198,17 +276,19 @@ export function validateWorkoutDraft(draft: {
 export function sanitizeExercise(raw: unknown): Exercise | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
-  const name = typeof obj.name === 'string' ? obj.name.trim().slice(0, 80) : '';
+  const mode = normalizeExerciseMode(obj.mode);
+  const rawName = typeof obj.name === 'string' ? obj.name.trim().slice(0, 80) : '';
+  const name = rawName || (mode === 'break' ? 'Rest Break' : '');
   if (!name) return null;
-  const mode: ExerciseMode = obj.mode === 'timer' ? 'timer' : 'sets';
+
   return {
     id: typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim().slice(0, 64) : createId(),
     name,
     mode,
-    setsCount: clampInt(obj.setsCount, 1, 50, 3),
-    reps: clampInt(obj.reps, 1, 500, 10),
-    durationSeconds: clampInt(obj.durationSeconds, 5, 3600, 45),
-    restSeconds: clampInt(obj.restSeconds, 0, 600, 30),
+    setsCount: mode === 'break' ? 1 : clampInt(obj.setsCount, 1, 50, 3),
+    reps: mode === 'sets' ? clampInt(obj.reps, 1, 500, 10) : 1,
+    durationSeconds: clampInt(obj.durationSeconds, 5, 3600, mode === 'break' ? 60 : 45),
+    restSeconds: mode === 'break' ? 0 : clampInt(obj.restSeconds, 0, 600, 30),
     notes: typeof obj.notes === 'string' ? obj.notes.trim().slice(0, 180) : '',
   };
 }
@@ -232,10 +312,14 @@ export function sanitizeBackupPayload(raw: unknown): BackupPayload {
       ? w.exercises.map(sanitizeExercise).filter((e): e is Exercise => e !== null)
       : [];
     if (!title || exercises.length === 0) continue;
+    const structure = normalizeWorkoutStructure(w.structure);
     workouts.push({
       id: typeof w.id === 'string' && w.id.trim() ? w.id.trim().slice(0, 64) : createId(),
       title,
       description: typeof w.description === 'string' ? w.description.trim().slice(0, 200) : '',
+      structure,
+      roundsCount: structure === 'circuit' ? clampInt(w.roundsCount, 1, 50, 3) : 1,
+      roundRestSeconds: structure === 'circuit' ? clampInt(w.roundRestSeconds, 0, 600, 60) : 0,
       exercises,
       createdAt: typeof w.createdAt === 'string' ? w.createdAt : now,
       updatedAt: typeof w.updatedAt === 'string' ? w.updatedAt : now,
@@ -275,6 +359,9 @@ export function buildStarterWorkouts(): Workout[] {
       id: createId(),
       title: 'Heavy Foundry Full Body',
       description: 'Compound rep-based sets paired with a timed core finisher.',
+      structure: 'standard',
+      roundsCount: 1,
+      roundRestSeconds: 0,
       createdAt: now,
       updatedAt: now,
       exercises: [
@@ -322,50 +409,43 @@ export function buildStarterWorkouts(): Workout[] {
     },
     {
       id: createId(),
-      title: 'Bulkhead HIIT Conditioning',
-      description: 'Fast timed work-rest intervals designed for minimal gear.',
+      title: 'Bulkhead 5-Round Circuit',
+      description: 'Back-to-back push, dip, and squat sequence repeated for 5 rounds with a 60s recovery break.',
+      structure: 'circuit',
+      roundsCount: 5,
+      roundRestSeconds: 60,
       createdAt: now,
       updatedAt: now,
       exercises: [
         {
           id: createId(),
-          name: 'Jump Rope or High Knees',
-          mode: 'timer',
-          setsCount: 3,
-          reps: 1,
-          durationSeconds: 40,
-          restSeconds: 20,
-          notes: 'Light feet, steady cadence.',
+          name: 'Push-Ups',
+          mode: 'sets',
+          setsCount: 1,
+          reps: 10,
+          durationSeconds: 45,
+          restSeconds: 0,
+          notes: 'Clean reps, straight into dips.',
         },
         {
           id: createId(),
-          name: 'Kettlebell Swings',
-          mode: 'timer',
-          setsCount: 4,
-          reps: 1,
-          durationSeconds: 35,
-          restSeconds: 25,
-          notes: 'Snap hips forward; arms stay relaxed.',
+          name: 'Dips',
+          mode: 'sets',
+          setsCount: 1,
+          reps: 10,
+          durationSeconds: 45,
+          restSeconds: 0,
+          notes: 'Controlled lower to 90 degrees.',
         },
         {
           id: createId(),
-          name: 'Mountain Climbers',
-          mode: 'timer',
-          setsCount: 3,
-          reps: 1,
-          durationSeconds: 30,
-          restSeconds: 20,
-          notes: 'Keep shoulders stacked over wrists.',
-        },
-        {
-          id: createId(),
-          name: 'Hollow Body Hold',
-          mode: 'timer',
-          setsCount: 2,
-          reps: 1,
-          durationSeconds: 40,
-          restSeconds: 20,
-          notes: 'Press lower back firmly into the mat.',
+          name: 'Kettlebell Squat',
+          mode: 'sets',
+          setsCount: 1,
+          reps: 10,
+          durationSeconds: 45,
+          restSeconds: 0,
+          notes: 'Tall chest, drive knees out.',
         },
       ],
     },
