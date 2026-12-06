@@ -11,7 +11,7 @@ Its **Import** tab uses **`compromise`** (NLP) and **`fuse.js`** (fuzzy exercise
 IronDeck works out of the box in three ways:
 
 1. **Local hosting (no database required)** — Run directly with Node.js (saves routines and logs to a local JSON file at `./data/irondeck-data.json`) or host the built `dist/` folder as a static web app (saves to browser `localStorage`).
-2. **Self-hosted with Docker + PostgreSQL** — Run the included `docker-compose.yml` to pair IronDeck with a persistent `postgres:16-alpine` container.
+2. **Self-hosted with Docker + PostgreSQL** — Run the included `docker-compose.yml` to pair IronDeck with a persistent `postgres:17-alpine` container.
 3. **Connect to an existing PostgreSQL database** — Point `SQL_HOST`, `SQL_PORT`, `SQL_DB_NAME`, `SQL_USER`, and `SQL_PASSWORD` at any local or remote PostgreSQL server.
 
 ---
@@ -53,7 +53,7 @@ Deploy the generated `dist/` folder. When no `/api/v1/*` backend is present, Iro
 
 The included `Dockerfile` and `docker-compose.yml` run two lightweight containers with zero external auth or API dependencies:
 
-1. **`postgres`** (`postgres:16-alpine`): Stores `workouts`, `exercises`, and `workout_sessions` in a persistent Docker volume (`irondeck_pgdata`).
+1. **`postgres`** (`postgres:17-alpine`): Stores `workouts`, `exercises`, and `workout_sessions` in a persistent Docker volume (`irondeck_pgdata`).
 2. **`app`**: Serves the compiled React frontend (`dist/`) and Express `/api/v1/*` API on port `3000`.
 
 ### Prerequisites
@@ -140,7 +140,61 @@ To connect IronDeck to an existing local or hosted PostgreSQL database (Ubuntu/D
 
 ---
 
-## 4. Environment Variables Reference
+## 4. Database Migrations (Upgrading Existing Databases for Circuit Workouts)
+
+If you already have an existing IronDeck PostgreSQL database from an earlier version, you need to add three columns to the `workouts` table to support **Circuit (Repeating Rounds)** workouts and between-round breaks:
+
+| Table | Column | Type | Default | Purpose |
+| :--- | :--- | :--- | :--- | :--- |
+| `workouts` | `structure` | `text NOT NULL` | `'standard'` | `'standard'` (set-by-set) or `'circuit'` (repeating rounds) |
+| `workouts` | `rounds_count` | `integer NOT NULL` | `1` | Number of times the circuit sequence repeats (`1`–`50`) |
+| `workouts` | `round_rest_seconds` | `integer NOT NULL` | `0` | Optional timed rest break between circuit rounds (`0`–`600` sec) |
+
+> **Note:** Standalone timed breaks reuse the existing `exercises.mode` column (`'sets' | 'timer' | 'break'`), so no table change is needed on `exercises`. If you run in local JSON file mode (`./data/irondeck-data.json`) or static browser mode (`localStorage`), existing routines upgrade automatically with no manual steps.
+
+### Option A — Apply via Drizzle Kit (Recommended)
+
+**Docker Compose:**
+```bash
+docker compose up -d --build
+docker compose exec app npx drizzle-kit push --config=src/db/drizzle.config.ts
+```
+
+**Existing / External PostgreSQL:**
+```bash
+npx drizzle-kit push --config=src/db/drizzle.config.ts
+```
+
+### Option B — Apply Directly via SQL (Non-Interactive / Idempotent)
+
+Run this safe, idempotent SQL migration against your PostgreSQL database (existing workouts are preserved and default to `'standard'`):
+
+```sql
+ALTER TABLE "workouts"
+  ADD COLUMN IF NOT EXISTS "structure" text NOT NULL DEFAULT 'standard',
+  ADD COLUMN IF NOT EXISTS "rounds_count" integer NOT NULL DEFAULT 1,
+  ADD COLUMN IF NOT EXISTS "round_rest_seconds" integer NOT NULL DEFAULT 0;
+```
+
+**One-line Docker Compose command:**
+```bash
+docker compose exec -T postgres psql -U irondeck_admin -d irondeck -c \
+  "ALTER TABLE workouts ADD COLUMN IF NOT EXISTS structure text NOT NULL DEFAULT 'standard', ADD COLUMN IF NOT EXISTS rounds_count integer NOT NULL DEFAULT 1, ADD COLUMN IF NOT EXISTS round_rest_seconds integer NOT NULL DEFAULT 0;"
+```
+
+### Verify the Migration
+
+Confirm the new columns exist on `workouts`:
+
+```bash
+docker compose exec -T postgres psql -U irondeck_admin -d irondeck -c "\d workouts"
+```
+
+You should see `structure`, `rounds_count`, and `round_rest_seconds` listed alongside `id`, `title`, and `description`.
+
+---
+
+## 5. Environment Variables Reference
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
@@ -158,7 +212,7 @@ To connect IronDeck to an existing local or hosted PostgreSQL database (Ubuntu/D
 
 ---
 
-## 5. HTTPS, Backups & Mobile Usage
+## 6. HTTPS, Backups & Mobile Usage
 
 ### Put Behind HTTPS (Recommended for Mobile)
 Mobile browsers require **HTTPS** (or `localhost`) for the **Screen Wake Lock API** (keeps your phone screen awake during live workouts) and Home Screen installs. A minimal **Caddy** reverse proxy provisions Let's Encrypt TLS automatically:
@@ -187,9 +241,11 @@ workouts.yourdomain.com {
   ```
 
 ### Features & Mobile Install
-- **Routines & Live Runner**: Build rep-based **Sets** or timed **Timer** exercises, run drift-free countdowns with synthesized audio cues, rest timers (`+15s`, `Skip Rest`), and manual set check-offs.
-- **Zero-API-Key Import Tab**: Paste shorthand or plain English notes (`Goblet squats 4x10 75s rest`, `three sets of twelve pushups`, `40s on / 20s off`, `Tabata jump rope`) or enter a training goal (`20 min dumbbell upper body`, `15 min bodyweight HIIT`) and shuffle exercises before saving.
-- **Portable JSON Backup**: Export or re-import all routines and completed sessions from the **History** tab at any time—making it easy to migrate between local mode and PostgreSQL.
+- **Standard & Circuit Workouts**: Build set-by-set routines or **Circuit (Repeating Rounds)** sequences with optional between-exercise breaks, between-round breaks, and standalone **Timed Break** steps.
+- **Live Runner**: Drift-free countdown gauges with synthesized audio cues, `+15s` / `Skip Break` rest controls, round jump selectors, and single-thumb completion controls.
+- **Zero-API-Key Import Tab**: Paste shorthand or natural notes (`5x1 Kettlebell squat`, `pushup 10, dips 10, squat 10 repeat 5 times`, `30s break`, `60s rest between rounds`) or enter a training goal (`20 min dumbbell upper body`) and shuffle exercises before saving.
+- **History Calendar & Portable Backup**: Track active workout days on a GitHub-style contribution calendar (click any day to filter logs) and export/import full JSON backups from the **History** tab.
+- **Custom Appearance**: Switch between Grid and List views on the Routines tab, toggle pure-black Dark Mode or Light Mode, and customize the button highlight color from **Settings**.
 - **Mobile Home Screen Install**:
   - **iOS Safari**: Share → **Add to Home Screen**
   - **Android Chrome**: Menu (`⋮`) → **Add to Home screen** / **Install app**
