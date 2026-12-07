@@ -2,24 +2,57 @@ export type ExerciseMode = 'sets' | 'timer' | 'break';
 
 export type WorkoutStructure = 'standard' | 'circuit';
 
+export type ScheduleType = 'weekly' | 'monthly';
+
+export const DEFAULT_PROFILE_ID = 'default';
+
+export interface Profile {
+  id: string;
+  name: string;
+  avatarColor: string;
+  createdAt: string;
+}
+
+export interface WorkoutGroup {
+  id: string;
+  profileId: string;
+  name: string;
+  createdAt: string;
+}
+
+export interface ScheduleEntry {
+  id: string;
+  profileId: string;
+  scheduleType: ScheduleType;
+  dayOfWeek: number | null; // 0 = Sun .. 6 = Sat (when scheduleType === 'weekly')
+  scheduledDate: string | null; // YYYY-MM-DD (when scheduleType === 'monthly')
+  workoutId: string;
+  notes: string;
+  sortOrder: number;
+  createdAt: string;
+}
+
 export interface Exercise {
   id: string;
   name: string;
   mode: ExerciseMode;
-  setsCount: number;       // Sets for 'sets' mode, rounds for 'timer' mode (1..50), 1 for 'break' or circuit
-  reps: number;            // Target reps when mode === 'sets' (1..500)
+  setsCount: number; // Sets for 'sets' mode, rounds for 'timer' mode (1..50), 1 for 'break' or circuit
+  reps: number; // Target reps when mode === 'sets' (1..500)
   durationSeconds: number; // Work timer seconds ('timer') or break seconds ('break') (5..3600)
-  restSeconds: number;     // Optional rest countdown after each set/exercise (0..600)
+  restSeconds: number; // Optional rest countdown after each set/exercise (0..600)
   notes: string;
 }
 
 export interface Workout {
   id: string;
+  profileId?: string;
+  groupId?: string | null;
   title: string;
   description: string;
   structure: WorkoutStructure;
-  roundsCount: number;      // Total circuit rounds when structure === 'circuit' (1..50)
+  roundsCount: number; // Total circuit rounds when structure === 'circuit' (1..50)
   roundRestSeconds: number; // Optional timed break between circuit rounds (0..600)
+  autoAdvance?: boolean; // Hands-free automatic progression through work/break/rest steps
   exercises: Exercise[];
   createdAt: string;
   updatedAt: string;
@@ -27,6 +60,7 @@ export interface Workout {
 
 export interface WorkoutSession {
   id: string;
+  profileId?: string;
   workoutId: string | null;
   workoutTitle: string;
   durationSeconds: number;
@@ -41,6 +75,8 @@ export interface BackupPayload {
   exportedAt: string;
   workouts: Workout[];
   sessions: WorkoutSession[];
+  groups?: WorkoutGroup[];
+  schedules?: ScheduleEntry[];
 }
 
 export interface SessionStats {
@@ -98,6 +134,10 @@ export function normalizeExerciseMode(raw: unknown): ExerciseMode {
 
 export function normalizeWorkoutStructure(raw: unknown): WorkoutStructure {
   return raw === 'circuit' ? 'circuit' : 'standard';
+}
+
+export function normalizeScheduleType(raw: unknown): ScheduleType {
+  return raw === 'monthly' ? 'monthly' : 'weekly';
 }
 
 export function estimateWorkoutSeconds(
@@ -303,6 +343,26 @@ export function sanitizeBackupPayload(raw: unknown): BackupPayload {
   }
 
   const now = new Date().toISOString();
+
+  const groups: WorkoutGroup[] = [];
+  if (Array.isArray(obj.groups)) {
+    for (const item of obj.groups) {
+      if (!item || typeof item !== 'object') continue;
+      const g = item as Record<string, unknown>;
+      const name = typeof g.name === 'string' ? g.name.trim().slice(0, 60) : '';
+      if (!name) continue;
+      groups.push({
+        id: typeof g.id === 'string' && g.id.trim() ? g.id.trim().slice(0, 64) : createId(),
+        profileId:
+          typeof g.profileId === 'string' && g.profileId.trim()
+            ? g.profileId.trim().slice(0, 64)
+            : DEFAULT_PROFILE_ID,
+        name,
+        createdAt: typeof g.createdAt === 'string' ? g.createdAt : now,
+      });
+    }
+  }
+
   const workouts: Workout[] = [];
   for (const item of obj.workouts) {
     if (!item || typeof item !== 'object') continue;
@@ -315,11 +375,18 @@ export function sanitizeBackupPayload(raw: unknown): BackupPayload {
     const structure = normalizeWorkoutStructure(w.structure);
     workouts.push({
       id: typeof w.id === 'string' && w.id.trim() ? w.id.trim().slice(0, 64) : createId(),
+      profileId:
+        typeof w.profileId === 'string' && w.profileId.trim()
+          ? w.profileId.trim().slice(0, 64)
+          : DEFAULT_PROFILE_ID,
+      groupId:
+        typeof w.groupId === 'string' && w.groupId.trim() ? w.groupId.trim().slice(0, 64) : null,
       title,
       description: typeof w.description === 'string' ? w.description.trim().slice(0, 200) : '',
       structure,
       roundsCount: structure === 'circuit' ? clampInt(w.roundsCount, 1, 50, 3) : 1,
       roundRestSeconds: structure === 'circuit' ? clampInt(w.roundRestSeconds, 0, 600, 60) : 0,
+      autoAdvance: Boolean(w.autoAdvance),
       exercises,
       createdAt: typeof w.createdAt === 'string' ? w.createdAt : now,
       updatedAt: typeof w.updatedAt === 'string' ? w.updatedAt : now,
@@ -330,10 +397,15 @@ export function sanitizeBackupPayload(raw: unknown): BackupPayload {
   for (const item of obj.sessions) {
     if (!item || typeof item !== 'object') continue;
     const s = item as Record<string, unknown>;
-    const workoutTitle = typeof s.workoutTitle === 'string' ? s.workoutTitle.trim().slice(0, 80) : '';
+    const workoutTitle =
+      typeof s.workoutTitle === 'string' ? s.workoutTitle.trim().slice(0, 80) : '';
     if (!workoutTitle) continue;
     sessions.push({
       id: typeof s.id === 'string' && s.id.trim() ? s.id.trim().slice(0, 64) : createId(),
+      profileId:
+        typeof s.profileId === 'string' && s.profileId.trim()
+          ? s.profileId.trim().slice(0, 64)
+          : DEFAULT_PROFILE_ID,
       workoutId: typeof s.workoutId === 'string' ? s.workoutId.slice(0, 64) : null,
       workoutTitle,
       durationSeconds: clampInt(s.durationSeconds, 0, 86400, 0),
@@ -344,24 +416,64 @@ export function sanitizeBackupPayload(raw: unknown): BackupPayload {
     });
   }
 
+  const schedules: ScheduleEntry[] = [];
+  if (Array.isArray(obj.schedules)) {
+    for (const item of obj.schedules) {
+      if (!item || typeof item !== 'object') continue;
+      const sc = item as Record<string, unknown>;
+      const workoutId = typeof sc.workoutId === 'string' ? sc.workoutId.trim().slice(0, 64) : '';
+      if (!workoutId) continue;
+      const scheduleType = normalizeScheduleType(sc.scheduleType);
+      const dayOfWeek =
+        scheduleType === 'weekly' ? clampInt(sc.dayOfWeek, 0, 6, 1) : null;
+      const scheduledDate =
+        scheduleType === 'monthly' &&
+        typeof sc.scheduledDate === 'string' &&
+        /^\d{4}-\d{2}-\d{2}$/.test(sc.scheduledDate.trim())
+          ? sc.scheduledDate.trim()
+          : null;
+      if (scheduleType === 'monthly' && !scheduledDate) continue;
+
+      schedules.push({
+        id: typeof sc.id === 'string' && sc.id.trim() ? sc.id.trim().slice(0, 64) : createId(),
+        profileId:
+          typeof sc.profileId === 'string' && sc.profileId.trim()
+            ? sc.profileId.trim().slice(0, 64)
+            : DEFAULT_PROFILE_ID,
+        scheduleType,
+        dayOfWeek,
+        scheduledDate,
+        workoutId,
+        notes: typeof sc.notes === 'string' ? sc.notes.trim().slice(0, 140) : '',
+        sortOrder: clampInt(sc.sortOrder, 0, 500, 0),
+        createdAt: typeof sc.createdAt === 'string' ? sc.createdAt : now,
+      });
+    }
+  }
+
   return {
     schemaVersion: 1,
     exportedAt: typeof obj.exportedAt === 'string' ? obj.exportedAt : now,
     workouts,
     sessions,
+    groups,
+    schedules,
   };
 }
 
-export function buildStarterWorkouts(): Workout[] {
+export function buildStarterWorkouts(profileId = DEFAULT_PROFILE_ID): Workout[] {
   const now = new Date().toISOString();
   return [
     {
       id: createId(),
+      profileId,
+      groupId: null,
       title: 'Heavy Foundry Full Body',
       description: 'Compound rep-based sets paired with a timed core finisher.',
       structure: 'standard',
       roundsCount: 1,
       roundRestSeconds: 0,
+      autoAdvance: false,
       createdAt: now,
       updatedAt: now,
       exercises: [
@@ -409,11 +521,15 @@ export function buildStarterWorkouts(): Workout[] {
     },
     {
       id: createId(),
+      profileId,
+      groupId: null,
       title: 'Bulkhead 5-Round Circuit',
-      description: 'Back-to-back push, dip, and squat sequence repeated for 5 rounds with a 60s recovery break.',
+      description:
+        'Back-to-back push, dip, and squat sequence repeated for 5 rounds with a 60s recovery break.',
       structure: 'circuit',
       roundsCount: 5,
       roundRestSeconds: 60,
+      autoAdvance: false,
       createdAt: now,
       updatedAt: now,
       exercises: [

@@ -1,5 +1,13 @@
 import { useEffect, useState } from 'react';
-import { ClipboardList, Dumbbell, FileText, Plus, Settings, X } from 'lucide-react';
+import {
+  CalendarDays,
+  ClipboardList,
+  Dumbbell,
+  FileText,
+  Plus,
+  Settings,
+  X,
+} from 'lucide-react';
 import { Workout } from './domain/types';
 import { useWorkoutStore } from './hooks/useWorkoutStore';
 import { useThemePreferences } from './hooks/useThemePreferences';
@@ -8,9 +16,10 @@ import { RoutineBuilder } from './components/RoutineBuilder';
 import { LiveRunner } from './components/LiveRunner';
 import { HistoryView } from './components/HistoryView';
 import { ImportVideoView } from './components/ImportVideoView';
+import { ScheduleView } from './components/ScheduleView';
 import { SettingsView } from './components/SettingsView';
 
-type AppView = 'routines' | 'import' | 'builder' | 'runner' | 'history' | 'settings';
+type AppView = 'routines' | 'planner' | 'import' | 'builder' | 'runner' | 'history' | 'settings';
 
 export default function App() {
   const store = useWorkoutStore();
@@ -130,6 +139,18 @@ export default function App() {
               </button>
               <button
                 type="button"
+                onClick={() => setView('planner')}
+                aria-current={view === 'planner' ? 'page' : undefined}
+                className={`py-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  view === 'planner'
+                    ? 'text-chalk border-b-2 border-amber-crt'
+                    : 'text-ash hover:text-chalk'
+                }`}
+              >
+                Planner
+              </button>
+              <button
+                type="button"
                 onClick={() => setView('import')}
                 aria-current={view === 'import' ? 'page' : undefined}
                 className={`py-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
@@ -237,16 +258,38 @@ export default function App() {
         {view === 'routines' && (
           <RoutinesView
             workouts={store.workouts}
+            groups={store.groups}
             sessions={store.sessions}
+            profiles={store.profiles}
+            activeProfile={store.activeProfile}
             loading={store.loading}
             viewMode={theme.routinesView}
             onChangeViewMode={theme.setRoutinesView}
+            onSelectProfile={(profileId) => {
+              store.setActiveProfileId(profileId);
+              const next = store.profiles.find((p) => p.id === profileId);
+              if (next) setToast(`Switched profile to "${next.name}".`);
+            }}
+            onCreateGroup={store.createGroup}
+            onDeleteGroup={store.deleteGroup}
             onStartWorkout={startWorkout}
             onCreateNew={openNewBuilder}
             onEditWorkout={openEditBuilder}
             onDuplicateWorkout={handleDuplicateWorkout}
             onDeleteWorkout={handleDeleteWorkout}
             onSeedStarters={handleSeedStarters}
+          />
+        )}
+
+        {view === 'planner' && (
+          <ScheduleView
+            workouts={store.workouts}
+            schedules={store.schedules}
+            sessions={store.sessions}
+            onAddSchedule={store.addScheduleEntry}
+            onDeleteSchedule={store.deleteScheduleEntry}
+            onStartWorkout={startWorkout}
+            onCreateRoutine={openNewBuilder}
           />
         )}
 
@@ -260,6 +303,8 @@ export default function App() {
         {view === 'builder' && (
           <RoutineBuilder
             initialWorkout={editingWorkout}
+            groups={store.groups}
+            onCreateGroup={store.createGroup}
             onSave={handleSaveWorkout}
             onCancel={() => {
               setEditingWorkout(null);
@@ -296,6 +341,27 @@ export default function App() {
             themeMode={theme.themeMode}
             accentColor={theme.accentColor}
             routinesView={theme.routinesView}
+            profiles={store.profiles}
+            activeProfileId={store.activeProfileId}
+            onSelectProfile={(profileId) => {
+              store.setActiveProfileId(profileId);
+              const next = store.profiles.find((p) => p.id === profileId);
+              if (next) setToast(`Switched profile to "${next.name}".`);
+            }}
+            onCreateProfile={async (name, color) => {
+              const created = await store.createProfile(name, color);
+              setToast(`Created and switched to profile "${created.name}".`);
+              return created;
+            }}
+            onUpdateProfile={async (id, name, color) => {
+              const updated = await store.updateProfile(id, name, color);
+              setToast(`Updated profile "${updated.name}".`);
+              return updated;
+            }}
+            onDeleteProfile={async (id) => {
+              await store.deleteProfile(id);
+              setToast('Profile deleted.');
+            }}
             onChangeThemeMode={theme.setThemeMode}
             onChangeAccentColor={theme.setAccentColor}
             onChangeRoutinesView={theme.setRoutinesView}
@@ -319,11 +385,25 @@ export default function App() {
               onClick={() => setView('routines')}
               aria-current={view === 'routines' ? 'page' : undefined}
               className={`flex h-full flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors cursor-pointer ${
-                view === 'routines' ? 'text-amber-crt' : 'text-ash hover:text-chalk'
+                view === 'routines' || view === 'builder'
+                  ? 'text-amber-crt'
+                  : 'text-ash hover:text-chalk'
               }`}
             >
               <Dumbbell className="h-5 w-5" aria-hidden="true" />
               <span>Routines</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setView('planner')}
+              aria-current={view === 'planner' ? 'page' : undefined}
+              className={`flex h-full flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                view === 'planner' ? 'text-amber-crt' : 'text-ash hover:text-chalk'
+              }`}
+            >
+              <CalendarDays className="h-5 w-5" aria-hidden="true" />
+              <span>Planner</span>
             </button>
 
             <button
@@ -336,18 +416,6 @@ export default function App() {
             >
               <FileText className="h-5 w-5" aria-hidden="true" />
               <span>Import</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={openNewBuilder}
-              aria-current={view === 'builder' ? 'page' : undefined}
-              className={`flex h-full flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors cursor-pointer ${
-                view === 'builder' ? 'text-amber-crt' : 'text-ash hover:text-chalk'
-              }`}
-            >
-              <Plus className="h-5 w-5" aria-hidden="true" />
-              <span>New</span>
             </button>
 
             <button

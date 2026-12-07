@@ -140,17 +140,19 @@ To connect IronDeck to an existing local or hosted PostgreSQL database (Ubuntu/D
 
 ---
 
-## 4. Database Migrations (Upgrading Existing Databases for Circuit Workouts)
+## 4. Database Migrations (Upgrading Existing Databases)
 
-If you already have an existing IronDeck PostgreSQL database from an earlier version, you need to add three columns to the `workouts` table to support **Circuit (Repeating Rounds)** workouts and between-round breaks:
+If you already have an existing IronDeck PostgreSQL database from an earlier version, run the migration below to add support for **Circuit (Repeating Rounds)**, **Automatic Flow (`auto_advance`)**, **Local Profiles**, **Workout Groups**, and **Weekly / Monthly Schedules**:
 
-| Table | Column | Type | Default | Purpose |
-| :--- | :--- | :--- | :--- | :--- |
-| `workouts` | `structure` | `text NOT NULL` | `'standard'` | `'standard'` (set-by-set) or `'circuit'` (repeating rounds) |
-| `workouts` | `rounds_count` | `integer NOT NULL` | `1` | Number of times the circuit sequence repeats (`1`–`50`) |
-| `workouts` | `round_rest_seconds` | `integer NOT NULL` | `0` | Optional timed rest break between circuit rounds (`0`–`600` sec) |
+| Table | Change | Purpose |
+| :--- | :--- | :--- |
+| `profiles` | New table (`id`, `name`, `avatar_color`, `created_at`) | Local multi-user profiles stored only in your database (zero auth/passwords) |
+| `workout_groups` | New table (`id`, `profile_id`, `name`, `created_at`) | Organize workouts into named groups per profile |
+| `workout_schedules` | New table (`id`, `profile_id`, `schedule_type`, `day_of_week`, `scheduled_date`, `workout_id`, `notes`, `sort_order`, `created_at`) | Weekly recurring splits & monthly calendar date assignments |
+| `workouts` | Add `structure`, `rounds_count`, `round_rest_seconds`, `profile_id`, `group_id`, `auto_advance` | Circuit rounds, local profile scoping, group assignment, and hands-free auto-flow |
+| `workout_sessions` | Add `profile_id` (`DEFAULT 'default'`) | Scopes completed sessions to local profiles while preserving existing logs |
 
-> **Note:** Standalone timed breaks reuse the existing `exercises.mode` column (`'sets' | 'timer' | 'break'`), so no table change is needed on `exercises`. If you run in local JSON file mode (`./data/irondeck-data.json`) or static browser mode (`localStorage`), existing routines upgrade automatically with no manual steps.
+> **Note:** Standalone timed breaks reuse `exercises.mode` (`'sets' | 'timer' | 'break'`). If you run in local JSON file mode (`./data/irondeck-data.json`) or static browser mode (`localStorage`), existing data upgrades automatically with no manual steps.
 
 ### Option A — Apply via Drizzle Kit (Recommended)
 
@@ -167,30 +169,54 @@ npx drizzle-kit push --config=src/db/drizzle.config.ts
 
 ### Option B — Apply Directly via SQL (Non-Interactive / Idempotent)
 
-Run this safe, idempotent SQL migration against your PostgreSQL database (existing workouts are preserved and default to `'standard'`):
+Run this safe, idempotent SQL migration against your PostgreSQL database (existing workouts and sessions are preserved under the `'default'` profile):
 
 ```sql
+CREATE TABLE IF NOT EXISTS "profiles" (
+  "id" text PRIMARY KEY NOT NULL,
+  "name" text NOT NULL,
+  "avatar_color" text NOT NULL DEFAULT '#E89D24',
+  "created_at" timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS "workout_groups" (
+  "id" text PRIMARY KEY NOT NULL,
+  "profile_id" text NOT NULL DEFAULT 'default',
+  "name" text NOT NULL,
+  "created_at" timestamptz NOT NULL DEFAULT now()
+);
+
 ALTER TABLE "workouts"
   ADD COLUMN IF NOT EXISTS "structure" text NOT NULL DEFAULT 'standard',
   ADD COLUMN IF NOT EXISTS "rounds_count" integer NOT NULL DEFAULT 1,
-  ADD COLUMN IF NOT EXISTS "round_rest_seconds" integer NOT NULL DEFAULT 0;
-```
+  ADD COLUMN IF NOT EXISTS "round_rest_seconds" integer NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS "profile_id" text NOT NULL DEFAULT 'default',
+  ADD COLUMN IF NOT EXISTS "group_id" text REFERENCES "workout_groups"("id") ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS "auto_advance" boolean NOT NULL DEFAULT false;
 
-**One-line Docker Compose command:**
-```bash
-docker compose exec -T postgres psql -U irondeck_admin -d irondeck -c \
-  "ALTER TABLE workouts ADD COLUMN IF NOT EXISTS structure text NOT NULL DEFAULT 'standard', ADD COLUMN IF NOT EXISTS rounds_count integer NOT NULL DEFAULT 1, ADD COLUMN IF NOT EXISTS round_rest_seconds integer NOT NULL DEFAULT 0;"
+ALTER TABLE "workout_sessions"
+  ADD COLUMN IF NOT EXISTS "profile_id" text NOT NULL DEFAULT 'default';
+
+CREATE TABLE IF NOT EXISTS "workout_schedules" (
+  "id" text PRIMARY KEY NOT NULL,
+  "profile_id" text NOT NULL DEFAULT 'default',
+  "schedule_type" text NOT NULL DEFAULT 'weekly',
+  "day_of_week" integer,
+  "scheduled_date" text,
+  "workout_id" text NOT NULL REFERENCES "workouts"("id") ON DELETE CASCADE,
+  "notes" text NOT NULL DEFAULT '',
+  "sort_order" integer NOT NULL DEFAULT 0,
+  "created_at" timestamptz NOT NULL DEFAULT now()
+);
 ```
 
 ### Verify the Migration
 
-Confirm the new columns exist on `workouts`:
+Confirm the tables and columns exist:
 
 ```bash
-docker compose exec -T postgres psql -U irondeck_admin -d irondeck -c "\d workouts"
+docker compose exec -T postgres psql -U irondeck_admin -d irondeck -c "\dt" -c "\d workouts"
 ```
-
-You should see `structure`, `rounds_count`, and `round_rest_seconds` listed alongside `id`, `title`, and `description`.
 
 ---
 
@@ -241,11 +267,13 @@ workouts.yourdomain.com {
   ```
 
 ### Features & Mobile Install
-- **Standard & Circuit Workouts**: Build set-by-set routines or **Circuit (Repeating Rounds)** sequences with optional between-exercise breaks, between-round breaks, and standalone **Timed Break** steps.
-- **Live Runner**: Drift-free countdown gauges with synthesized audio cues, `+15s` / `Skip Break` rest controls, round jump selectors, and single-thumb completion controls.
-- **Zero-API-Key Import Tab**: Paste shorthand or natural notes (`5x1 Kettlebell squat`, `pushup 10, dips 10, squat 10 repeat 5 times`, `30s break`, `60s rest between rounds`) or enter a training goal (`20 min dumbbell upper body`) and shuffle exercises before saving.
-- **History Calendar & Portable Backup**: Track active workout days on a GitHub-style contribution calendar (click any day to filter logs) and export/import full JSON backups from the **History** tab.
-- **Custom Appearance**: Switch between Grid and List views on the Routines tab, toggle pure-black Dark Mode or Light Mode, and customize the button highlight color from **Settings**.
+- **Standard, Circuit & Auto-Flow Workouts**: Build set-by-set routines or **Circuit (Repeating Rounds)** sequences with optional breaks, standalone **Timed Breaks**, and hands-free **Auto-Flow** progression.
+- **Workout Groups & Local Profiles**: Organize routines into named groups and switch between multiple local DB user profiles in **Settings** (or directly from the **Routines** header) with zero external login servers.
+- **Weekly & Monthly Planner**: Map out recurring Mon–Sun splits and pin routines to specific monthly calendar dates in the **Planner** tab, with a **Today's Plan** quick-launch banner.
+- **Live Runner**: Drift-free countdown gauges with synthesized audio cues, `+15s` / `Skip Break` rest controls, viewport-capped scrollable Routine Queue, and live **Auto-Flow** toggle.
+- **Zero-API-Key Import Tab**: Supports timed shorthand (`30s pushups`, `pushups for 30s`, `1 min plank`), exact modifiers (`5x1 Kettlebell squat`), circuits (`pushup 10, dips 10, squat 10 repeat 5 times`), timed breaks (`30s break`), and training goals (`20 min dumbbell upper body`).
+- **History Calendar, Health Export & Backup**: Track active workout days on a GitHub-style calendar, export `.tcx` / Health CSV / Apple Health Shortcuts payloads for Apple Health & Google Health Connect, and export/import full JSON backups.
+- **Custom Appearance**: Switch between Grid and List views, pure-black Dark Mode or Light Mode, and custom button highlight colors in **Settings**.
 - **Mobile Home Screen Install**:
   - **iOS Safari**: Share → **Add to Home Screen**
   - **Android Chrome**: Menu (`⋮`) → **Add to Home screen** / **Install app**

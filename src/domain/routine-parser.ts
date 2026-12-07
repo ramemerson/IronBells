@@ -1118,6 +1118,8 @@ function parseSingleExerciseClause(
     }
   }
 
+  let explicitSingleTimer = false;
+
   if (mode === null) {
     // 5b: "1m30s" or "1 min 30 sec" work timer
     const compoundWork = working.match(
@@ -1125,20 +1127,27 @@ function parseSingleExerciseClause(
     );
     if (compoundWork) {
       mode = 'timer';
+      explicitSingleTimer = true;
       durationSeconds = parseInt(compoundWork[1], 10) * 60 + parseInt(compoundWork[2], 10);
       working = working.replace(compoundWork[0], ' ');
     }
   }
 
   if (mode === null) {
-    // 5c: "40s on", "45 seconds work", "45s hold", "45 sec", "1 min"
+    // 5c: "30s pushups", "pushups 30s", "pushups for 30s", "40s on", "45 seconds work", "1 min plank"
     const singleTime = working.match(
-      /\b(\d+(?:\.\d+)?)\s*(s|sec|secs|second|seconds|m|min|mins|minute|minutes)\b(?:\s*(?:work|on|hold))?/i
+      /(?:\bfor\s+)?\b(\d+(?:\.\d+)?)\s*(s|sec|secs|second|seconds|m|min|mins|minute|minutes)\b(?:\s*(?:work|on|hold|of))?/i
     );
     if (singleTime) {
       const secs = parseDurationToSeconds(parseFloat(singleTime[1]), singleTime[2]);
-      if (secs <= 300 || /\b(?:hold|plank|wall sit|carry|rope|run|row|bike|sprint|hang)\b/i.test(working)) {
+      const looksLikeGoalDuration =
+        secs >= 480 &&
+        /\b(?:workout|routine|session|hiit|circuit|strength|full\s*body|upper|lower|bodyweight|dumbbell|kettlebell)\b/i.test(
+          working
+        );
+      if (!looksLikeGoalDuration && (secs <= 300 || /\b(?:hold|plank|wall sit|carry|rope|run|row|bike|sprint|hang|walk|jog)\b/i.test(working))) {
         mode = 'timer';
+        explicitSingleTimer = true;
         durationSeconds = secs;
         working = working.replace(singleTime[0], ' ');
       }
@@ -1150,6 +1159,7 @@ function parseSingleExerciseClause(
     const trailingRounds = working.match(/\b(?:x\s*(\d+)|(\d+)\s*(?:rounds?|sets?))\b/i);
     if (trailingRounds) {
       setsCount = parseInt(trailingRounds[1] ?? trailingRounds[2], 10);
+      explicitSingleTimer = false;
       working = working.replace(trailingRounds[0], ' ');
     }
   }
@@ -1235,7 +1245,8 @@ function parseSingleExerciseClause(
         setsCount ??
           (globalCtx.isTabata
             ? 8
-            : globalCtx.defaultRounds ?? catalogMatch?.item.defaultSets ?? 3),
+            : globalCtx.defaultRounds ??
+              (explicitSingleTimer ? 1 : catalogMatch?.item.defaultSets ?? 3)),
         1,
         50,
         3
@@ -1254,9 +1265,10 @@ function parseSingleExerciseClause(
         ? globalCtx.defaultRestSeconds ?? 0
         : globalCtx.isTabata
           ? 10
-          : globalCtx.defaultRestSeconds ??
-            catalogMatch?.item.defaultRestSeconds ??
-            (mode === 'timer' ? 20 : 60)),
+          : explicitSingleTimer && finalSets === 1
+            ? globalCtx.defaultRestSeconds ?? 0
+            : globalCtx.defaultRestSeconds ??
+              (mode === 'timer' ? 20 : catalogMatch?.item.defaultRestSeconds ?? 60)),
     0,
     600,
     globalCtx.isCircuit ? 0 : mode === 'timer' ? 20 : 60

@@ -13,15 +13,15 @@ interface ImportVideoViewProps {
   onSaveDirectly: (workout: Workout) => Promise<void>;
 }
 
-const SAMPLE_STRENGTH_TEXT = `Heavy Bell & Upper Strength
+const SAMPLE_STRENGTH_TEXT = `Timed & Strength Mix
+- 30s pushups
+- 15s break
 - 5x1 Kettlebell squat, 90s rest (deep brace)
-- 45s break
 - Dumbbell bench press: 4 sets of 10 reps, 90s rest
-- One-arm dumbbell row: four sets of twelve reps, 60s rest
-- Forearm plank finisher: 3 rounds of 45 seconds work, 30s rest`;
+- 1 min forearm plank`;
 
 const SAMPLE_CIRCUIT_TEXT = `5-Round Calisthenics & Bell Circuit
-5 rounds: pushup 10, dips 10, 30s break, kettlebell squat 10, 60s rest between rounds`;
+5 rounds: 30s pushups, 15s break, dips 10, kettlebell squat 10, 60s rest between rounds`;
 
 const SAMPLE_GOAL_TEXT = `20 min dumbbell upper body strength`;
 
@@ -155,7 +155,7 @@ export function ImportVideoView({ onOpenInBuilder, onSaveDirectly }: ImportVideo
                 if (saveError) setSaveError(null);
               }}
               maxLength={12000}
-              placeholder={`Paste standard sets:\n5x1 Kettlebell squat\n30s break\nThree sets of 12 pushups 60s rest\n\nOr a repeating circuit:\npushup 10, dips 10, kettlebell squat 10 repeat 5 times\n\nOr type a goal:\n20 min kettlebell full body HIIT`}
+              placeholder={`Paste timed or rep exercises:\n30s pushups\n15s break\n5x1 Kettlebell squat\n1 min plank\n\nOr a repeating circuit:\n30s pushups, 15s break, 30s squats repeat 5 times\n\nOr type a goal:\n20 min kettlebell full body HIIT`}
               className="w-full rounded-sm border border-iron bg-well p-3.5 text-sm leading-relaxed text-chalk placeholder:text-ash/55 transition-colors hover:border-iron-bright focus:border-amber-crt"
             />
 
@@ -182,11 +182,11 @@ export function ImportVideoView({ onOpenInBuilder, onSaveDirectly }: ImportVideo
           {/* Compact syntax reference */}
           <div className="border-t border-iron/70 pt-3.5 text-xs text-ash leading-relaxed">
             <span className="font-semibold text-chalk">Recognized formats:</span>{' '}
+            <span className="font-mono text-chalk/85">30s pushups</span> ·{' '}
+            <span className="font-mono text-chalk/85">pushups for 30s</span> ·{' '}
             <span className="font-mono text-chalk/85">5x1 kettlebell squat</span> ·{' '}
-            <span className="font-mono text-chalk/85">pushup 10, dips 10, squat 10 repeat 5 times</span> ·{' '}
             <span className="font-mono text-chalk/85">30s break</span> ·{' '}
-            <span className="font-mono text-chalk/85">60s rest between rounds</span> ·{' '}
-            <span className="font-mono text-chalk/85">3x45s plank</span>
+            <span className="font-mono text-chalk/85">pushup 10, dips 10, squat 10 repeat 5 times</span>
           </div>
 
           {/* Per-line parse hints */}
@@ -325,7 +325,9 @@ export function ImportVideoView({ onOpenInBuilder, onSaveDirectly }: ImportVideo
                         ) : (
                           <>
                             {ex.mode === 'timer'
-                              ? `${ex.setsCount} × ${formatDurationShort(ex.durationSeconds)}`
+                              ? ex.setsCount === 1
+                                ? formatDurationShort(ex.durationSeconds)
+                                : `${ex.setsCount} × ${formatDurationShort(ex.durationSeconds)}`
                               : `${ex.setsCount} × ${ex.reps} reps`}
                             {ex.restSeconds > 0 ? ` / ${ex.restSeconds}s rest` : ''}
                           </>

@@ -1,5 +1,17 @@
 import { ChangeEvent, useMemo, useRef, useState } from 'react';
-import { Download, Search, Trash2, Upload, X } from 'lucide-react';
+import {
+  Activity,
+  ChevronDown,
+  ChevronUp,
+  Download,
+  FileSpreadsheet,
+  HeartPulse,
+  Search,
+  Smartphone,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
 import {
   BackupPayload,
   WorkoutSession,
@@ -8,6 +20,12 @@ import {
   formatDurationShort,
   formatTimeShort,
 } from '../domain/types';
+import {
+  buildAppleShortcutPayload,
+  buildSessionsHealthCsv,
+  buildSessionsTcx,
+  triggerFileDownload,
+} from '../domain/healthExport';
 import { WorkoutCalendar, toLocalDateKey } from './WorkoutCalendar';
 
 interface HistoryViewProps {
@@ -34,6 +52,8 @@ export function HistoryView({
   const [selectedDateKey, setSelectedDateKey] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
+  const [showHealthGuide, setShowHealthGuide] = useState(false);
+  const [healthNotice, setHealthNotice] = useState<string | null>(null);
   const [backupNotice, setBackupNotice] = useState<{
     kind: 'success' | 'error';
     text: string;
@@ -56,21 +76,39 @@ export function HistoryView({
     });
   }, [sessions, query, selectedDateKey]);
 
+  const latestSession = filtered[0] ?? sessions[0] ?? null;
+  const latestAppleShortcut = useMemo(
+    () => (latestSession ? buildAppleShortcutPayload(latestSession) : null),
+    [latestSession]
+  );
+
+  const handleExportTcx = (targetSessions: WorkoutSession[], filenamePrefix = 'irondeck-workouts') => {
+    if (targetSessions.length === 0) return;
+    const xml = buildSessionsTcx(targetSessions);
+    const stamp = new Date().toISOString().slice(0, 10);
+    triggerFileDownload(`${filenamePrefix}-${stamp}.tcx`, xml, 'application/vnd.garmin.tcx+xml');
+    setHealthNotice(
+      `Downloaded .tcx file with ${targetSessions.length} ${targetSessions.length === 1 ? 'workout' : 'workouts'}. Import into Strava, RunGap, HealthFit, or Health Sync.`
+    );
+  };
+
+  const handleExportHealthCsv = (targetSessions: WorkoutSession[]) => {
+    if (targetSessions.length === 0) return;
+    const csv = buildSessionsHealthCsv(targetSessions);
+    const stamp = new Date().toISOString().slice(0, 10);
+    triggerFileDownload(`irondeck-health-${stamp}.csv`, csv, 'text/csv;charset=utf-8');
+    setHealthNotice(
+      `Downloaded Health CSV with ${targetSessions.length} ${targetSessions.length === 1 ? 'workout' : 'workouts'}.`
+    );
+  };
+
   const handleExport = async () => {
     setBackupNotice(null);
     try {
       const payload = await onExportBackup();
       const json = JSON.stringify(payload, null, 2);
-      const blob = new Blob([json], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
       const stamp = new Date().toISOString().slice(0, 10);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `irondeck-backup-${stamp}.json`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      URL.revokeObjectURL(url);
+      triggerFileDownload(`irondeck-backup-${stamp}.json`, json, 'application/json');
       setBackupNotice({
         kind: 'success',
         text: `Exported ${payload.workouts.length} routines and ${payload.sessions.length} logged sessions.`,
@@ -93,7 +131,7 @@ export function HistoryView({
       const counts = await onImportBackup(text, importMode);
       setBackupNotice({
         kind: 'success',
-        text: `Imported ${counts.workouts} routines and ${counts.sessions} sessions (${importMode === 'merge' ? 'merged with' : 'replaced'} device data).`,
+        text: `Imported ${counts.workouts} routines and ${counts.sessions} sessions (${importMode === 'merge' ? 'merged with' : 'replaced'} profile data).`,
       });
     } catch (err) {
       setBackupNotice({
@@ -114,7 +152,7 @@ export function HistoryView({
             Session Log
           </h1>
           <p className="text-sm text-ash sm:text-base">
-            Track training consistency across the calendar and review completed workouts.
+            Track training consistency across the calendar, review completed workouts, and export to Apple Health or Google Health Connect.
           </p>
         </div>
 
@@ -282,15 +320,31 @@ export function HistoryView({
                       </button>
                     </>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteId(session.id)}
-                      aria-label={`Delete logged session for ${session.workoutTitle}`}
-                      title="Delete session entry"
-                      className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-sm border border-iron bg-well text-ash transition-colors hover:border-rust hover:text-rust cursor-pointer"
-                    >
-                      <Trash2 className="h-4 w-4" aria-hidden="true" />
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleExportTcx(
+                            [session],
+                            `irondeck-${session.workoutTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 28)}`
+                          )
+                        }
+                        title="Export this workout as .tcx for Health / Strava / RunGap"
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-sm border border-iron bg-well px-3 text-xs font-semibold text-ash transition-colors hover:border-amber-crt hover:text-chalk whitespace-nowrap cursor-pointer"
+                      >
+                        <Activity className="h-3.5 w-3.5 text-amber-crt" aria-hidden="true" />
+                        .TCX
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(session.id)}
+                        aria-label={`Delete logged session for ${session.workoutTitle}`}
+                        title="Delete session entry"
+                        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-sm border border-iron bg-well text-ash transition-colors hover:border-rust hover:text-rust cursor-pointer"
+                      >
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    </>
                   )}
                 </div>
               </div>
@@ -298,6 +352,107 @@ export function HistoryView({
           })}
         </div>
       )}
+
+      {/* Apple Health & Google Health Connect Export Panel */}
+      <div className="deck-panel rounded-sm p-5 sm:p-6 space-y-4">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div className="space-y-1 max-w-xl">
+            <div className="flex items-center gap-2">
+              <HeartPulse className="h-5 w-5 text-amber-crt" aria-hidden="true" />
+              <h2 className="font-display text-2xl font-bold text-chalk">
+                Apple Health & Google Health Connect
+              </h2>
+            </div>
+            <p className="text-sm text-ash">
+              Export workouts as standard Training Center XML (<span className="font-mono text-chalk">.tcx</span>), Health CSV, or send your latest session straight into Apple Health via an iOS Shortcut — no Google Cloud Console project required.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              disabled={filtered.length === 0}
+              onClick={() => handleExportTcx(filtered)}
+              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-sm bg-amber-crt px-4 py-2 text-xs font-semibold text-accent-ink transition-colors hover:bg-amber-bright disabled:opacity-40 whitespace-nowrap cursor-pointer"
+            >
+              <Activity className="h-4 w-4" aria-hidden="true" />
+              Export .TCX ({filtered.length})
+            </button>
+
+            <button
+              type="button"
+              disabled={filtered.length === 0}
+              onClick={() => handleExportHealthCsv(filtered)}
+              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-sm border border-iron bg-well px-4 py-2 text-xs font-semibold text-chalk transition-colors hover:border-iron-bright hover:bg-elevated disabled:opacity-40 whitespace-nowrap cursor-pointer"
+            >
+              <FileSpreadsheet className="h-4 w-4 text-amber-crt" aria-hidden="true" />
+              Export Health CSV
+            </button>
+
+            {latestAppleShortcut && (
+              <a
+                href={latestAppleShortcut.shortcutUrl}
+                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-sm border border-iron bg-well px-4 py-2 text-xs font-semibold text-chalk transition-colors hover:border-amber-crt hover:text-amber-crt whitespace-nowrap"
+              >
+                <Smartphone className="h-4 w-4 text-amber-crt" aria-hidden="true" />
+                Apple Health Shortcut
+              </a>
+            )}
+          </div>
+        </div>
+
+        {healthNotice && (
+          <div
+            role="status"
+            className="rounded-sm border border-sage-ox/60 bg-sage-ox/10 px-4 py-2.5 text-xs font-semibold text-chalk"
+          >
+            {healthNotice}
+          </div>
+        )}
+
+        <div className="border-t border-iron/70 pt-3">
+          <button
+            type="button"
+            onClick={() => setShowHealthGuide((v) => !v)}
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-ash hover:text-chalk cursor-pointer"
+          >
+            {showHealthGuide ? (
+              <ChevronUp className="h-4 w-4 text-amber-crt" aria-hidden="true" />
+            ) : (
+              <ChevronDown className="h-4 w-4 text-amber-crt" aria-hidden="true" />
+            )}
+            How to sync with Apple Health & Google Health Connect (No Google Cloud project needed)
+          </button>
+
+          {showHealthGuide && (
+            <div className="mt-3 grid grid-cols-1 gap-4 rounded-sm border border-iron bg-well p-4 text-xs text-ash md:grid-cols-2">
+              <div className="space-y-1.5">
+                <div className="font-semibold text-chalk">iPhone / Apple Health (Zero Cloud Setup)</div>
+                <p className="leading-relaxed">
+                  Apple HealthKit is iOS-native only (browsers cannot write to it directly). For 1-tap logging, create a 2-step Apple Shortcut named{' '}
+                  <span className="font-mono text-chalk">Log IronDeck Workout</span>:
+                </p>
+                <ol className="list-decimal pl-4 space-y-1">
+                  <li>Action 1: <span className="text-chalk">Get Dictionary from Input</span> (Shortcut Input)</li>
+                  <li>Action 2: <span className="text-chalk">Log Workout</span> (Strength Training, Duration = <span className="font-mono">durationMinutes</span>, Calories = <span className="font-mono">caloriesKcal</span>)</li>
+                </ol>
+                <p className="leading-relaxed">
+                  Or import any <span className="font-mono text-chalk">.tcx</span> file into <span className="text-chalk">RunGap</span> or <span className="text-chalk">HealthFit</span>.
+                </p>
+              </div>
+              <div className="space-y-1.5">
+                <div className="font-semibold text-chalk">Android / Google Health Connect</div>
+                <p className="leading-relaxed">
+                  Google deprecated the old web Google Fit REST API in favor of on-device <span className="text-chalk">Android Health Connect</span> — so you do <strong className="text-chalk">not</strong> need a Google Cloud Console project.
+                </p>
+                <p className="leading-relaxed">
+                  Import exported <span className="font-mono text-chalk">.tcx</span> files into <span className="text-chalk">Strava</span> or <span className="text-chalk">Health Sync</span> (both write straight to Google Health Connect). For fully native direct writes without an intermediary app, wrap IronDeck in a lightweight Capacitor Android build using the Health Connect plugin.
+                </p>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
 
       {/* On-Device Backup & Device Transfer Panel */}
       <div className="deck-panel rounded-sm p-5 sm:p-6 space-y-4">
@@ -307,7 +462,7 @@ export function HistoryView({
               Data Backup & Export
             </h2>
             <p className="text-sm text-ash">
-              Download a portable JSON backup of all your saved routines and session logs, or import an existing IronDeck JSON file.
+              Download a portable JSON backup of this profile’s routines, groups, schedules, and session logs, or import an existing IronDeck JSON file.
             </p>
           </div>
 

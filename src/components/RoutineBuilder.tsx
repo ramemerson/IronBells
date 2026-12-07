@@ -5,17 +5,20 @@ import {
   ArrowUp,
   Clock,
   Copy,
+  Folder,
   Hourglass,
   Layers,
   Plus,
   Repeat,
   Save,
   Trash2,
+  Zap,
 } from 'lucide-react';
 import {
   Exercise,
   ExerciseMode,
   Workout,
+  WorkoutGroup,
   WorkoutStructure,
   clampInt,
   createEmptyExercise,
@@ -28,16 +31,28 @@ import {
 
 interface RoutineBuilderProps {
   initialWorkout: Workout | null;
+  groups: WorkoutGroup[];
+  onCreateGroup: (name: string) => Promise<WorkoutGroup>;
   onSave: (workout: Workout) => Promise<void>;
   onCancel: () => void;
 }
 
-export function RoutineBuilder({ initialWorkout, onSave, onCancel }: RoutineBuilderProps) {
+export function RoutineBuilder({
+  initialWorkout,
+  groups,
+  onCreateGroup,
+  onSave,
+  onCancel,
+}: RoutineBuilderProps) {
   const isEditing = initialWorkout !== null;
 
   const initialStructure = normalizeWorkoutStructure(initialWorkout?.structure);
   const [title, setTitle] = useState(initialWorkout?.title ?? '');
   const [description, setDescription] = useState(initialWorkout?.description ?? '');
+  const [groupId, setGroupId] = useState<string | null>(initialWorkout?.groupId ?? null);
+  const [creatingGroup, setCreatingGroup] = useState(false);
+  const [newGroupName, setNewGroupName] = useState('');
+  const [autoAdvance, setAutoAdvance] = useState<boolean>(Boolean(initialWorkout?.autoAdvance));
   const [structure, setStructure] = useState<WorkoutStructure>(initialStructure);
   const [roundsCount, setRoundsCount] = useState<number>(
     initialStructure === 'circuit' ? clampInt(initialWorkout?.roundsCount ?? 5, 1, 50, 5) : 5
@@ -54,6 +69,19 @@ export function RoutineBuilder({ initialWorkout, onSave, onCancel }: RoutineBuil
   );
   const [validationError, setValidationError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  const handleQuickCreateGroup = async () => {
+    const trimmed = newGroupName.trim();
+    if (!trimmed) return;
+    try {
+      const created = await onCreateGroup(trimmed);
+      setGroupId(created.id);
+      setNewGroupName('');
+      setCreatingGroup(false);
+    } catch (err) {
+      setValidationError(err instanceof Error ? err.message : 'Could not create workout group.');
+    }
+  };
 
   const isCircuit = structure === 'circuit';
 
@@ -228,11 +256,13 @@ export function RoutineBuilder({ initialWorkout, onSave, onCancel }: RoutineBuil
       const now = new Date().toISOString();
       const workout: Workout = {
         id: initialWorkout?.id ?? createId(),
+        groupId,
         title: title.trim(),
         description: description.trim(),
         structure,
         roundsCount: finalRoundsCount,
         roundRestSeconds: finalRoundRest,
+        autoAdvance,
         exercises: cleanedExercises,
         createdAt: initialWorkout?.createdAt ?? now,
         updatedAt: now,
@@ -342,6 +372,91 @@ export function RoutineBuilder({ initialWorkout, onSave, onCancel }: RoutineBuil
               className="min-h-[44px] w-full rounded-sm border border-iron bg-well px-3.5 text-sm text-chalk placeholder:text-ash/60 transition-colors hover:border-iron-bright focus:border-amber-crt"
             />
           </label>
+        </div>
+
+        {/* Workout Group & Hands-Free Auto-Flow */}
+        <div className="grid grid-cols-1 gap-5 border-t border-iron/70 pt-5 md:grid-cols-2">
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="builder-group-select" className="inline-flex items-center gap-1.5 text-sm font-semibold text-chalk">
+                <Folder className="h-4 w-4 text-amber-crt" aria-hidden="true" />
+                Workout Group <span className="font-normal text-ash">(optional)</span>
+              </label>
+              <button
+                type="button"
+                onClick={() => setCreatingGroup((prev) => !prev)}
+                className="text-xs font-semibold text-amber-crt hover:text-amber-bright whitespace-nowrap cursor-pointer"
+              >
+                {creatingGroup ? 'Cancel' : '+ New Group'}
+              </button>
+            </div>
+
+            {creatingGroup ? (
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={newGroupName}
+                  onChange={(e) => setNewGroupName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleQuickCreateGroup();
+                    }
+                  }}
+                  maxLength={60}
+                  placeholder="e.g., Push / Pull / Legs or Home Kettlebell"
+                  className="min-h-[44px] flex-1 rounded-sm border border-iron bg-well px-3.5 text-sm text-chalk placeholder:text-ash/60 focus:border-amber-crt"
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleQuickCreateGroup()}
+                  disabled={!newGroupName.trim()}
+                  className="min-h-[44px] rounded-sm bg-amber-crt px-4 text-xs font-semibold text-accent-ink hover:bg-amber-bright disabled:opacity-40 whitespace-nowrap cursor-pointer"
+                >
+                  Create
+                </button>
+              </div>
+            ) : (
+              <select
+                id="builder-group-select"
+                value={groupId ?? ''}
+                onChange={(e) => setGroupId(e.target.value || null)}
+                className="min-h-[44px] w-full rounded-sm border border-iron bg-well px-3.5 text-sm text-chalk transition-colors hover:border-iron-bright focus:border-amber-crt"
+              >
+                <option value="">Ungrouped</option>
+                {groups.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between gap-4 rounded-sm border border-iron bg-well px-4 py-3">
+            <div className="space-y-0.5">
+              <div className="inline-flex items-center gap-1.5 text-sm font-semibold text-chalk">
+                <Zap className="h-4 w-4 text-amber-crt" aria-hidden="true" />
+                Automatic Workout (Hands-Free)
+              </div>
+              <p className="text-xs text-ash">
+                Move automatically from exercise to break to next exercise without tapping.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoAdvance}
+              onClick={() => setAutoAdvance((v) => !v)}
+              className={`min-h-[40px] shrink-0 rounded-sm border px-3.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                autoAdvance
+                  ? 'border-amber-crt bg-amber-crt text-accent-ink'
+                  : 'border-iron bg-surface text-ash hover:border-iron-bright hover:text-chalk'
+              }`}
+            >
+              {autoAdvance ? 'Auto On' : 'Manual'}
+            </button>
+          </div>
         </div>
 
         {/* Workout Flow Selector: Standard vs Circuit */}

@@ -15,6 +15,7 @@ import {
   Volume2,
   VolumeX,
   X,
+  Zap,
 } from 'lucide-react';
 import { Exercise, Workout, formatClock, formatDurationShort } from '../domain/types';
 import {
@@ -48,6 +49,17 @@ interface PendingTransition {
   autoStartTimer: boolean;
   label: string;
   isRoundRest?: boolean;
+}
+
+function formatStepUpNext(ex: Exercise): string {
+  if (ex.mode === 'break' || ex.mode === 'timer') {
+    return `${ex.name} · ${formatDurationShort(ex.durationSeconds)}`;
+  }
+  return `${ex.name} · ${ex.reps} ${ex.reps === 1 ? 'rep' : 'reps'}`;
+}
+
+function getAutoPaceMs(ex: Exercise): number {
+  return Math.max(15, Math.round(ex.reps * 2.5)) * 1000;
 }
 
 function CircularGauge({
@@ -152,16 +164,24 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
     )
   );
 
-  // Drift-free countdown clock state (shared across timer work, standalone break, and rest intervals)
+  // Hands-free automatic workout progression (from exercise -> break -> next exercise)
+  const [autoAdvance, setAutoAdvance] = useState<boolean>(Boolean(workout.autoAdvance));
+
+  // Drift-free countdown clock state (shared across timer work, standalone break, auto-pace sets, and rest intervals)
   const firstExercise = workout.exercises[0];
-  const initialWorkMs =
-    firstExercise && (firstExercise.mode === 'timer' || firstExercise.mode === 'break')
+  const initialWorkMs = !firstExercise
+    ? 0
+    : firstExercise.mode === 'timer' || firstExercise.mode === 'break'
       ? firstExercise.durationSeconds * 1000
-      : 0;
+      : workout.autoAdvance
+        ? getAutoPaceMs(firstExercise)
+        : 0;
 
   const [timerTotalMs, setTimerTotalMs] = useState<number>(initialWorkMs);
   const [timerRemainingMs, setTimerRemainingMs] = useState<number>(initialWorkMs);
-  const [timerEndAt, setTimerEndAt] = useState<number | null>(null);
+  const [timerEndAt, setTimerEndAt] = useState<number | null>(() =>
+    workout.autoAdvance && initialWorkMs > 0 ? Date.now() + initialWorkMs : null
+  );
   const [pendingNext, setPendingNext] = useState<PendingTransition | null>(null);
 
   // Elapsed workout clock
@@ -175,6 +195,7 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
   const [savingLog, setSavingLog] = useState(false);
 
   const lastBeepSecondRef = useRef<number | null>(null);
+  const queueItemRefs = useRef<Record<string, HTMLLIElement | null>>({});
 
   // Keep phone screen awake while actively training
   useWakeLock(phase !== 'completed');
@@ -296,6 +317,15 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
     return () => window.clearInterval(id);
   }, [phase]);
 
+  // Keep the active step scrolled into view inside the right-hand Routine Queue
+  useEffect(() => {
+    if (!currentExercise) return;
+    const node = queueItemRefs.current[currentExercise.id];
+    if (node) {
+      node.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+  }, [currentExercise, activeRoundIdx]);
+
   const loadExercise = useCallback(
     (nextIdx: number, nextRound = 0, autoStart = false) => {
       const ex = workout.exercises[nextIdx];
@@ -306,11 +336,13 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
       setPendingNext(null);
       lastBeepSecondRef.current = null;
 
+      const shouldAutoStart = autoStart || autoAdvance;
+
       if (ex.mode === 'timer' || ex.mode === 'break') {
         const ms = ex.durationSeconds * 1000;
         setTimerTotalMs(ms);
         setTimerRemainingMs(ms);
-        if (autoStart) {
+        if (shouldAutoStart) {
           setTimerEndAt(Date.now() + ms);
           if (ex.mode === 'break') {
             playRestStart(muted);
@@ -318,13 +350,18 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
         } else {
           setTimerEndAt(null);
         }
+      } else if (autoAdvance) {
+        const ms = getAutoPaceMs(ex);
+        setTimerTotalMs(ms);
+        setTimerRemainingMs(ms);
+        setTimerEndAt(Date.now() + ms);
       } else {
         setTimerTotalMs(0);
         setTimerRemainingMs(0);
         setTimerEndAt(null);
       }
     },
-    [workout.exercises, muted]
+    [workout.exercises, muted, autoAdvance]
   );
 
   const startRest = useCallback(
@@ -369,7 +406,11 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
 
         if (ex.mode === 'break') {
           playWorkStart(muted);
-          loadExercise(nextExIdx, roundIdx, nextEx.mode === 'break' || nextEx.mode === 'timer');
+          loadExercise(
+            nextExIdx,
+            roundIdx,
+            autoAdvance || nextEx.mode === 'break' || nextEx.mode === 'timer'
+          );
           return;
         }
 
@@ -383,8 +424,8 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
           startRest(ex.restSeconds, {
             exerciseIndex: nextExIdx,
             roundIndex: roundIdx,
-            autoStartTimer: nextEx.mode === 'timer',
-            label: `Round ${roundIdx + 1} · ${nextEx.name}`,
+            autoStartTimer: autoAdvance || nextEx.mode === 'timer',
+            label: `Round ${roundIdx + 1} · ${formatStepUpNext(nextEx)}`,
           });
           return;
         }
@@ -393,7 +434,7 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
         loadExercise(
           nextExIdx,
           roundIdx,
-          ex.mode === 'timer' && nextEx.mode === 'timer'
+          autoAdvance || (ex.mode === 'timer' && nextEx.mode === 'timer')
         );
         return;
       }
@@ -409,7 +450,11 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
 
         if (ex.mode === 'break') {
           playWorkStart(muted);
-          loadExercise(0, nextRoundIdx, firstEx.mode === 'break');
+          loadExercise(
+            0,
+            nextRoundIdx,
+            autoAdvance || firstEx.mode === 'break' || firstEx.mode === 'timer'
+          );
           return;
         }
 
@@ -422,14 +467,18 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
           startRest(workout.roundRestSeconds, {
             exerciseIndex: 0,
             roundIndex: nextRoundIdx,
-            autoStartTimer: firstEx.mode === 'timer',
-            label: `Round ${nextRoundIdx + 1} of ${totalRounds} · ${firstEx.name}`,
+            autoStartTimer: autoAdvance || firstEx.mode === 'timer',
+            label: `Round ${nextRoundIdx + 1} of ${totalRounds} · ${formatStepUpNext(firstEx)}`,
             isRoundRest: true,
           });
           return;
         }
 
-        loadExercise(0, nextRoundIdx, ex.mode === 'timer' && firstEx.mode === 'timer');
+        loadExercise(
+          0,
+          nextRoundIdx,
+          autoAdvance || (ex.mode === 'timer' && firstEx.mode === 'timer')
+        );
         return;
       }
 
@@ -440,6 +489,7 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
       workout.roundRestSeconds,
       totalRounds,
       muted,
+      autoAdvance,
       loadExercise,
       startRest,
       finishWorkoutNow,
@@ -457,7 +507,11 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
         if (nextExIndex < workout.exercises.length) {
           const nextEx = workout.exercises[nextExIndex];
           playWorkStart(muted);
-          loadExercise(nextExIndex, 0, nextEx.mode === 'break');
+          loadExercise(
+            nextExIndex,
+            0,
+            autoAdvance || nextEx.mode === 'break' || nextEx.mode === 'timer'
+          );
         } else {
           finishWorkoutNow();
         }
@@ -477,7 +531,7 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
         startRest(ex.restSeconds, {
           exerciseIndex: exIndex,
           roundIndex: targetRound >= 0 ? targetRound : 0,
-          autoStartTimer: ex.mode === 'timer',
+          autoStartTimer: autoAdvance || ex.mode === 'timer',
           label: `${ex.name} · ${ex.mode === 'timer' ? 'Round' : 'Set'} ${targetRound + 1} of ${ex.setsCount}`,
         });
         return;
@@ -492,15 +546,15 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
           startRest(ex.restSeconds, {
             exerciseIndex: nextExIndex,
             roundIndex: 0,
-            autoStartTimer: false,
-            label: `Next Exercise: ${nextEx.name}`,
+            autoStartTimer: autoAdvance || nextEx.mode === 'timer',
+            label: formatStepUpNext(nextEx),
           });
         }
       } else {
         finishWorkoutNow();
       }
     },
-    [workout.exercises, muted, loadExercise, startRest, finishWorkoutNow]
+    [workout.exercises, muted, autoAdvance, loadExercise, startRest, finishWorkoutNow]
   );
 
   // Mark current step complete (used by timer/break auto-zero and manual complete buttons)
@@ -561,7 +615,7 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
             loadExercise(
               pendingNext.exerciseIndex,
               pendingNext.roundIndex,
-              pendingNext.autoStartTimer
+              pendingNext.autoStartTimer || autoAdvance
             );
           } else {
             setPhase('active');
@@ -572,6 +626,41 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
           (currentExercise.mode === 'timer' || currentExercise.mode === 'break')
         ) {
           completeActiveTimedStep();
+        } else if (
+          phase === 'active' &&
+          currentExercise &&
+          currentExercise.mode === 'sets' &&
+          autoAdvance
+        ) {
+          if (isCircuit) {
+            setCircuitCompleted((prev) =>
+              prev.map((row, r) =>
+                r === activeRoundIdx
+                  ? row.map((flag, i) => (i === exerciseIdx ? true : flag))
+                  : row
+              )
+            );
+            playSetCheck(muted);
+            resolveAfterCircuitStepComplete(activeRoundIdx, exerciseIdx);
+          } else {
+            const prevFlags = completedMap[currentExercise.id] ?? [];
+            const nextUnchecked = prevFlags.findIndex((done) => !done);
+            if (nextUnchecked >= 0) {
+              const nextFlags = prevFlags.map((flag, idx) =>
+                idx === nextUnchecked ? true : flag
+              );
+              setCompletedMap((prev) => ({
+                ...prev,
+                [currentExercise.id]: nextFlags,
+              }));
+              playSetCheck(muted);
+              resolveAfterStandardComplete(exerciseIdx, nextFlags, nextUnchecked);
+            } else if (exerciseIdx < workout.exercises.length - 1) {
+              loadExercise(exerciseIdx + 1, 0, true);
+            } else {
+              finishWorkoutNow();
+            }
+          }
         }
       }
     };
@@ -584,10 +673,46 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
     phase,
     muted,
     pendingNext,
+    autoAdvance,
+    isCircuit,
+    activeRoundIdx,
+    exerciseIdx,
+    completedMap,
+    workout.exercises.length,
     loadExercise,
     currentExercise,
     completeActiveTimedStep,
+    resolveAfterCircuitStepComplete,
+    resolveAfterStandardComplete,
+    finishWorkoutNow,
   ]);
+
+  const handleToggleAutoAdvance = () => {
+    unlockAudio();
+    const next = !autoAdvance;
+    setAutoAdvance(next);
+    if (phase !== 'active' || !currentExercise) return;
+
+    if (next) {
+      if (currentExercise.mode === 'timer' || currentExercise.mode === 'break') {
+        if (timerEndAt === null) {
+          const ms =
+            timerRemainingMs > 0 ? timerRemainingMs : currentExercise.durationSeconds * 1000;
+          if (timerTotalMs <= 0) setTimerTotalMs(ms);
+          setTimerEndAt(Date.now() + ms);
+        }
+      } else {
+        const ms = timerRemainingMs > 0 ? timerRemainingMs : getAutoPaceMs(currentExercise);
+        setTimerTotalMs(ms);
+        setTimerRemainingMs(ms);
+        setTimerEndAt(Date.now() + ms);
+      }
+    } else if (currentExercise.mode === 'sets') {
+      setTimerEndAt(null);
+      setTimerTotalMs(0);
+      setTimerRemainingMs(0);
+    }
+  };
 
   // Handlers for Standard Sets mode
   const handleToggleSet = (setIndex: number) => {
@@ -904,7 +1029,22 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={handleToggleAutoAdvance}
+            aria-pressed={autoAdvance}
+            title="Automatically advance from exercise to break to next exercise without tapping"
+            className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-sm border px-3.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              autoAdvance
+                ? 'border-amber-crt bg-amber-crt/15 text-amber-crt'
+                : 'border-iron bg-well text-ash hover:border-iron-bright hover:text-chalk'
+            }`}
+          >
+            <Zap className="h-4 w-4" aria-hidden="true" />
+            <span>{autoAdvance ? 'Auto-Flow On' : 'Auto-Flow'}</span>
+          </button>
+
           <button
             type="button"
             onClick={() => {
@@ -1256,6 +1396,34 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
                     </div>
                   </div>
 
+                  {autoAdvance && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-amber-crt/40 bg-amber-crt/10 px-4 py-2.5">
+                      <span className="inline-flex items-center gap-2 font-mono text-xs font-semibold text-amber-crt tabular-nums">
+                        <Zap className="h-3.5 w-3.5" aria-hidden="true" />
+                        {isRunning
+                          ? `Auto-advancing in ${formatClock(timerRemainingMs / 1000)}`
+                          : `Auto-Flow paused · ${formatClock(timerRemainingMs / 1000)}`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleToggleTimerRun}
+                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-sm border border-amber-crt/50 bg-well px-3 text-xs font-semibold text-chalk hover:border-amber-crt whitespace-nowrap cursor-pointer"
+                      >
+                        {isRunning ? (
+                          <>
+                            <Pause className="h-3.5 w-3.5" aria-hidden="true" />
+                            Pause Auto
+                          </>
+                        ) : (
+                          <>
+                            <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                            Resume Auto
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  )}
+
                   {/* Primary single-thumb CTA */}
                   <div className="flex flex-col gap-2.5 sm:flex-row">
                     <button
@@ -1345,6 +1513,34 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
                     })}
                   </div>
 
+                  {autoAdvance && nextUncheckedSetIndex >= 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-amber-crt/40 bg-amber-crt/10 px-4 py-2.5">
+                      <span className="inline-flex items-center gap-2 font-mono text-xs font-semibold text-amber-crt tabular-nums">
+                        <Zap className="h-3.5 w-3.5" aria-hidden="true" />
+                        {isRunning
+                          ? `Auto-completing Set ${nextUncheckedSetIndex + 1} in ${formatClock(timerRemainingMs / 1000)}`
+                          : `Auto-Flow paused · ${formatClock(timerRemainingMs / 1000)}`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleToggleTimerRun}
+                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-sm border border-amber-crt/50 bg-well px-3 text-xs font-semibold text-chalk hover:border-amber-crt whitespace-nowrap cursor-pointer"
+                      >
+                        {isRunning ? (
+                          <>
+                            <Pause className="h-3.5 w-3.5" aria-hidden="true" />
+                            Pause Auto
+                          </>
+                        ) : (
+                          <>
+                            <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                            Resume Auto
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  )}
+
                   {/* Primary single-thumb CTA */}
                   <button
                     type="button"
@@ -1397,9 +1593,9 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
           ) : null}
         </div>
 
-        {/* Exercise Queue Panel */}
-        <aside className="deck-panel rounded-sm p-5 space-y-4 lg:col-span-4">
-          <div className="flex items-baseline justify-between border-b border-iron pb-3">
+        {/* Scrollable Exercise Queue Panel (capped to viewport height on desktop) */}
+        <aside className="deck-panel flex max-h-[55dvh] flex-col gap-4 rounded-sm p-5 lg:sticky lg:top-20 lg:col-span-4 lg:max-h-[calc(100dvh-6.5rem)]">
+          <div className="flex shrink-0 items-baseline justify-between border-b border-iron pb-3">
             <h3 className="font-display text-xl font-bold text-chalk">
               {isCircuit ? `Round ${activeRoundIdx + 1} Queue` : 'Routine Queue'}
             </h3>
@@ -1412,7 +1608,7 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
 
           {/* Circuit round selector strip */}
           {isCircuit && (
-            <div className="flex flex-wrap gap-1.5 border-b border-iron/70 pb-3">
+            <div className="flex shrink-0 flex-wrap gap-1.5 border-b border-iron/70 pb-3">
               {Array.from({ length: totalRounds }).map((_, rIdx) => {
                 const workDoneInRound = workout.exercises.every(
                   (ex, exI) => ex.mode === 'break' || Boolean(circuitCompleted[rIdx]?.[exI])
@@ -1442,7 +1638,7 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
             </div>
           )}
 
-          <ol className="divide-y divide-iron/70">
+          <ol className="min-h-0 flex-1 divide-y divide-iron/70 overflow-y-auto overscroll-contain pr-1">
             {workout.exercises.map((ex, idx) => {
               const isBreak = ex.mode === 'break';
               const isActive = idx === exerciseIdx && phase !== 'rest';
@@ -1467,11 +1663,16 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
               }
 
               return (
-                <li key={ex.id}>
+                <li
+                  key={ex.id}
+                  ref={(el) => {
+                    queueItemRefs.current[ex.id] = el;
+                  }}
+                >
                   <button
                     type="button"
                     onClick={() => loadExercise(idx, isCircuit ? activeRoundIdx : 0, false)}
-                    className={`flex min-h-[52px] w-full items-center justify-between gap-3 py-3 px-2 text-left transition-colors cursor-pointer ${
+                    className={`flex min-h-[52px] w-full items-center justify-between gap-3 px-2 py-3 text-left transition-colors cursor-pointer ${
                       isActive ? 'bg-elevated text-chalk' : 'text-chalk/85 hover:bg-well'
                     }`}
                   >
@@ -1531,7 +1732,7 @@ export function LiveRunner({ workout, onCompleteSession, onExit }: LiveRunnerPro
           </ol>
 
           {isCircuit && workout.roundRestSeconds > 0 && (
-            <div className="border-t border-iron/70 pt-3 font-mono text-xs text-ash tabular-nums">
+            <div className="shrink-0 border-t border-iron/70 pt-3 font-mono text-xs text-ash tabular-nums">
               Round break: {formatDurationShort(workout.roundRestSeconds)} between rounds
             </div>
           )}

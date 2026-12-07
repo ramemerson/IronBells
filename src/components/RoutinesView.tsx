@@ -1,7 +1,23 @@
 import { useMemo, useState } from 'react';
-import { Copy, Edit3, LayoutGrid, List, Play, Plus, Search, Trash2 } from 'lucide-react';
 import {
+  Copy,
+  Edit3,
+  Folder,
+  FolderPlus,
+  LayoutGrid,
+  List,
+  Play,
+  Plus,
+  Search,
+  Trash2,
+  User,
+  X,
+  Zap,
+} from 'lucide-react';
+import {
+  Profile,
   Workout,
+  WorkoutGroup,
   WorkoutSession,
   computeSessionStats,
   estimateWorkoutSeconds,
@@ -11,10 +27,16 @@ import type { RoutinesViewMode } from '../hooks/useThemePreferences';
 
 interface RoutinesViewProps {
   workouts: Workout[];
+  groups: WorkoutGroup[];
   sessions: WorkoutSession[];
+  profiles: Profile[];
+  activeProfile: Profile;
   loading: boolean;
   viewMode: RoutinesViewMode;
   onChangeViewMode: (mode: RoutinesViewMode) => void;
+  onSelectProfile: (profileId: string) => void;
+  onCreateGroup: (name: string) => Promise<WorkoutGroup>;
+  onDeleteGroup: (id: string) => Promise<void>;
   onStartWorkout: (workout: Workout) => void;
   onCreateNew: () => void;
   onEditWorkout: (workout: Workout) => void;
@@ -23,12 +45,20 @@ interface RoutinesViewProps {
   onSeedStarters: () => Promise<void>;
 }
 
+type GroupFilter = 'all' | 'ungrouped' | string;
+
 export function RoutinesView({
   workouts,
+  groups,
   sessions,
+  profiles,
+  activeProfile,
   loading,
   viewMode,
   onChangeViewMode,
+  onSelectProfile,
+  onCreateGroup,
+  onDeleteGroup,
   onStartWorkout,
   onCreateNew,
   onEditWorkout,
@@ -37,22 +67,62 @@ export function RoutinesView({
   onSeedStarters,
 }: RoutinesViewProps) {
   const [query, setQuery] = useState('');
+  const [selectedGroup, setSelectedGroup] = useState<GroupFilter>('all');
+  const [addingGroup, setAddingGroup] = useState(false);
+  const [newGroupName, setNewGroupName] = useState('');
+  const [groupBusy, setGroupBusy] = useState(false);
+  const [confirmDeleteGroupId, setConfirmDeleteGroupId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [seeding, setSeeding] = useState(false);
 
   const stats = useMemo(() => computeSessionStats(sessions), [sessions]);
 
+  const groupNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const g of groups) map.set(g.id, g.name);
+    return map;
+  }, [groups]);
+
+  const groupCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    let ungrouped = 0;
+    for (const w of workouts) {
+      if (w.groupId && groupNameById.has(w.groupId)) {
+        counts.set(w.groupId, (counts.get(w.groupId) ?? 0) + 1);
+      } else {
+        ungrouped += 1;
+      }
+    }
+    return { counts, ungrouped };
+  }, [workouts, groupNameById]);
+
+  const activeGroupFilter: GroupFilter =
+    selectedGroup !== 'all' &&
+    selectedGroup !== 'ungrouped' &&
+    !groupNameById.has(selectedGroup)
+      ? 'all'
+      : selectedGroup;
+
   const filtered = useMemo(() => {
     const trimmed = query.trim().toLowerCase();
-    if (!trimmed) return workouts;
-    return workouts.filter(
-      (w) =>
+    return workouts.filter((w) => {
+      if (activeGroupFilter === 'ungrouped') {
+        if (w.groupId && groupNameById.has(w.groupId)) return false;
+      } else if (activeGroupFilter !== 'all') {
+        if (w.groupId !== activeGroupFilter) return false;
+      }
+
+      if (!trimmed) return true;
+      const gName = w.groupId ? groupNameById.get(w.groupId)?.toLowerCase() ?? '' : '';
+      return (
         w.title.toLowerCase().includes(trimmed) ||
         w.description.toLowerCase().includes(trimmed) ||
+        gName.includes(trimmed) ||
         w.exercises.some((ex) => ex.name.toLowerCase().includes(trimmed))
-    );
-  }, [workouts, query]);
+      );
+    });
+  }, [workouts, query, activeGroupFilter, groupNameById]);
 
   const handleSeed = async () => {
     setSeeding(true);
@@ -82,16 +152,60 @@ export function RoutinesView({
     }
   };
 
+  const handleCreateGroupSubmit = async () => {
+    const trimmed = newGroupName.trim();
+    if (!trimmed) return;
+    setGroupBusy(true);
+    try {
+      const created = await onCreateGroup(trimmed);
+      setNewGroupName('');
+      setAddingGroup(false);
+      setSelectedGroup(created.id);
+    } finally {
+      setGroupBusy(false);
+    }
+  };
+
+  const handleDeleteGroupConfirm = async (groupId: string) => {
+    setGroupBusy(true);
+    try {
+      await onDeleteGroup(groupId);
+      if (selectedGroup === groupId) setSelectedGroup('all');
+      setConfirmDeleteGroupId(null);
+    } finally {
+      setGroupBusy(false);
+    }
+  };
+
   return (
     <section className="space-y-8">
       {/* Page intro & compact unboxed stats row */}
       <div className="flex flex-col gap-6 border-b border-iron pb-6 md:flex-row md:items-end md:justify-between">
         <div className="space-y-2 max-w-2xl">
-          <h1 className="font-display text-4xl font-bold tracking-tight text-chalk sm:text-5xl">
-            Workout Routines
-          </h1>
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="font-display text-4xl font-bold tracking-tight text-chalk sm:text-5xl">
+              Workout Routines
+            </h1>
+            {profiles.length > 1 && (
+              <label className="inline-flex items-center gap-2 rounded-sm border border-iron bg-well px-2.5 py-1">
+                <User className="h-3.5 w-3.5 text-amber-crt shrink-0" aria-hidden="true" />
+                <span className="sr-only">Active local profile</span>
+                <select
+                  value={activeProfile.id}
+                  onChange={(e) => onSelectProfile(e.target.value)}
+                  className="bg-transparent text-xs font-semibold text-chalk focus:outline-none cursor-pointer"
+                >
+                  {profiles.map((p) => (
+                    <option key={p.id} value={p.id} className="bg-surface text-chalk">
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
           <p className="text-sm text-ash sm:text-base">
-            Build standard sets, repeating circuit rounds, timed intervals, and built-in recovery breaks.
+            Build standard sets, repeating circuit rounds, timed intervals, and hands-free auto-flow workouts.
           </p>
         </div>
 
@@ -117,6 +231,150 @@ export function RoutinesView({
             <div className="text-xs text-ash">Active streak</div>
           </div>
         </div>
+      </div>
+
+      {/* Workout Groups filter & inline creator */}
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setSelectedGroup('all')}
+            aria-pressed={activeGroupFilter === 'all'}
+            className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-sm border px-3 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              activeGroupFilter === 'all'
+                ? 'border-amber-crt bg-amber-crt text-accent-ink'
+                : 'border-iron bg-well text-ash hover:border-iron-bright hover:text-chalk'
+            }`}
+          >
+            All ({workouts.length})
+          </button>
+
+          {groups.map((group) => {
+            const count = groupCounts.counts.get(group.id) ?? 0;
+            const isSelected = activeGroupFilter === group.id;
+            return (
+              <div key={group.id} className="inline-flex items-stretch">
+                <button
+                  type="button"
+                  onClick={() => setSelectedGroup(group.id)}
+                  aria-pressed={isSelected}
+                  className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-l-sm border px-3 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                    isSelected
+                      ? 'border-amber-crt bg-amber-crt text-accent-ink'
+                      : 'border-iron bg-well text-ash hover:border-iron-bright hover:text-chalk'
+                  }`}
+                >
+                  <Folder className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{group.name}</span>
+                  <span className="font-mono opacity-80">({count})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteGroupId(group.id)}
+                  aria-label={`Delete group ${group.name}`}
+                  title={`Delete group ${group.name}`}
+                  className={`inline-flex min-h-[38px] items-center justify-center rounded-r-sm border border-l-0 px-2 transition-colors cursor-pointer ${
+                    isSelected
+                      ? 'border-amber-crt bg-amber-crt/90 text-accent-ink hover:bg-rust hover:border-rust hover:text-white'
+                      : 'border-iron bg-well text-ash hover:border-rust hover:text-rust'
+                  }`}
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            );
+          })}
+
+          {groups.length > 0 && groupCounts.ungrouped > 0 && (
+            <button
+              type="button"
+              onClick={() => setSelectedGroup('ungrouped')}
+              aria-pressed={activeGroupFilter === 'ungrouped'}
+              className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-sm border px-3 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                activeGroupFilter === 'ungrouped'
+                  ? 'border-amber-crt bg-amber-crt text-accent-ink'
+                  : 'border-iron bg-well text-ash hover:border-iron-bright hover:text-chalk'
+              }`}
+            >
+              Ungrouped ({groupCounts.ungrouped})
+            </button>
+          )}
+
+          {addingGroup ? (
+            <div className="inline-flex items-center gap-1.5">
+              <input
+                type="text"
+                value={newGroupName}
+                onChange={(e) => setNewGroupName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void handleCreateGroupSubmit();
+                  } else if (e.key === 'Escape') {
+                    setAddingGroup(false);
+                    setNewGroupName('');
+                  }
+                }}
+                maxLength={60}
+                placeholder="Group name..."
+                autoFocus
+                className="min-h-[38px] w-44 rounded-sm border border-amber-crt bg-well px-3 text-xs text-chalk placeholder:text-ash/60 focus:outline-none"
+              />
+              <button
+                type="button"
+                disabled={groupBusy || !newGroupName.trim()}
+                onClick={() => void handleCreateGroupSubmit()}
+                className="min-h-[38px] rounded-sm bg-amber-crt px-3 text-xs font-semibold text-accent-ink hover:bg-amber-bright disabled:opacity-40 whitespace-nowrap cursor-pointer"
+              >
+                Add
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAddingGroup(false);
+                  setNewGroupName('');
+                }}
+                className="min-h-[38px] rounded-sm border border-iron bg-well px-2.5 text-xs font-semibold text-ash hover:text-chalk cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setAddingGroup(true)}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-sm border border-dashed border-iron bg-surface px-3 text-xs font-semibold text-ash transition-colors hover:border-amber-crt hover:text-chalk whitespace-nowrap cursor-pointer"
+            >
+              <FolderPlus className="h-3.5 w-3.5 text-amber-crt" aria-hidden="true" />
+              New Group
+            </button>
+          )}
+        </div>
+
+        {confirmDeleteGroupId && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-sm border border-rust bg-rust/10 px-4 py-2.5">
+            <span className="text-xs font-semibold text-chalk">
+              Delete group “{groupNameById.get(confirmDeleteGroupId)}”? Routines inside stay saved as Ungrouped.
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteGroupId(null)}
+                className="min-h-[36px] rounded-sm border border-iron bg-well px-3 text-xs font-semibold text-chalk hover:border-iron-bright cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={groupBusy}
+                onClick={() => void handleDeleteGroupConfirm(confirmDeleteGroupId)}
+                className="min-h-[36px] rounded-sm bg-rust px-3 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
+              >
+                Delete Group
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Search toolbar + Grid/List view toggle when routines exist */}
@@ -231,14 +489,31 @@ export function RoutinesView({
         </div>
       ) : filtered.length === 0 ? (
         <div className="deck-panel rounded-sm p-8 text-center space-y-3">
-          <p className="text-base font-semibold text-chalk">No routines match “{query}”</p>
-          <button
-            type="button"
-            onClick={() => setQuery('')}
-            className="inline-flex min-h-[44px] items-center justify-center rounded-sm border border-iron px-4 py-2 text-sm font-semibold text-chalk hover:border-iron-bright whitespace-nowrap cursor-pointer"
-          >
-            Clear Filter
-          </button>
+          <p className="text-base font-semibold text-chalk">
+            {query.trim()
+              ? `No routines match “${query}”`
+              : 'No routines assigned to this group yet'}
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {query.trim() && (
+              <button
+                type="button"
+                onClick={() => setQuery('')}
+                className="inline-flex min-h-[44px] items-center justify-center rounded-sm border border-iron px-4 py-2 text-sm font-semibold text-chalk hover:border-iron-bright whitespace-nowrap cursor-pointer"
+              >
+                Clear Search
+              </button>
+            )}
+            {activeGroupFilter !== 'all' && (
+              <button
+                type="button"
+                onClick={() => setSelectedGroup('all')}
+                className="inline-flex min-h-[44px] items-center justify-center rounded-sm border border-iron px-4 py-2 text-sm font-semibold text-chalk hover:border-iron-bright whitespace-nowrap cursor-pointer"
+              >
+                Show All Groups
+              </button>
+            )}
+          </div>
         </div>
       ) : viewMode === 'list' ? (
         /* Compact List View */
@@ -248,6 +523,7 @@ export function RoutinesView({
             const isCircuit = workout.structure === 'circuit';
             const workExercises = workout.exercises.filter((e) => e.mode !== 'break');
             const breakSteps = workout.exercises.filter((e) => e.mode === 'break').length;
+            const groupLabel = workout.groupId ? groupNameById.get(workout.groupId) : null;
             const isConfirmingDelete = confirmDeleteId === workout.id;
             const isBusy = busyId === workout.id;
 
@@ -267,6 +543,21 @@ export function RoutinesView({
                       {workout.title}
                     </h2>
                     <div className="flex flex-wrap items-center gap-x-2 text-xs font-mono text-ash tabular-nums">
+                      {groupLabel && (
+                        <>
+                          <span className="font-semibold text-chalk">{groupLabel}</span>
+                          <span aria-hidden="true">·</span>
+                        </>
+                      )}
+                      {workout.autoAdvance && (
+                        <>
+                          <span className="inline-flex items-center gap-1 font-semibold text-amber-crt">
+                            <Zap className="h-3 w-3" aria-hidden="true" />
+                            Auto-Flow
+                          </span>
+                          <span aria-hidden="true">·</span>
+                        </>
+                      )}
                       {isCircuit ? (
                         <>
                           <span className="font-semibold text-amber-crt">
@@ -383,6 +674,7 @@ export function RoutinesView({
             const setsExercises = workout.exercises.filter((e) => e.mode === 'sets').length;
             const timerExercises = workout.exercises.filter((e) => e.mode === 'timer').length;
             const breakSteps = workout.exercises.filter((e) => e.mode === 'break').length;
+            const groupLabel = workout.groupId ? groupNameById.get(workout.groupId) : null;
             const isConfirmingDelete = confirmDeleteId === workout.id;
             const isBusy = busyId === workout.id;
 
@@ -398,6 +690,21 @@ export function RoutinesView({
                       {workout.title}
                     </h2>
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ash font-mono tabular-nums">
+                      {groupLabel && (
+                        <>
+                          <span className="font-semibold text-chalk">{groupLabel}</span>
+                          <span aria-hidden="true">·</span>
+                        </>
+                      )}
+                      {workout.autoAdvance && (
+                        <>
+                          <span className="inline-flex items-center gap-1 font-semibold text-amber-crt">
+                            <Zap className="h-3 w-3" aria-hidden="true" />
+                            Auto-Flow
+                          </span>
+                          <span aria-hidden="true">·</span>
+                        </>
+                      )}
                       {isCircuit ? (
                         <>
                           <span className="font-semibold text-amber-crt">
@@ -494,7 +801,9 @@ export function RoutinesView({
                           ) : (
                             <>
                               {ex.mode === 'timer'
-                                ? `${ex.setsCount} × ${formatDurationShort(ex.durationSeconds)}`
+                                ? ex.setsCount === 1
+                                  ? formatDurationShort(ex.durationSeconds)
+                                  : `${ex.setsCount} × ${formatDurationShort(ex.durationSeconds)}`
                                 : `${ex.setsCount} × ${ex.reps} reps`}
                               {ex.restSeconds > 0 ? ` / ${ex.restSeconds}s rest` : ''}
                             </>
